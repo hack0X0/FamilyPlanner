@@ -1,0 +1,20 @@
+# docker compose up -d --build   →  http://localhost:3000  (change the left side of "ports" to use another port)
+services:
+  family-planner:
+    build: .
+    image: family-planner:latest
+    container_name: family-planner
+    ports:
+      - "3000:3000"
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+    # The app keeps all data in the browser (localStorage), so the container is stateless: no volumes needed.
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /app/.next/cache
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL

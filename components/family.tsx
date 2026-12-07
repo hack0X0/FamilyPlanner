@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import type { FamilyMember, ImportantInfo, InsurancePolicy, Medication, PlannerState } from "@/lib/types";
-import { uid, todayStr, addDays, daysUntil, fmtDate, parseDate } from "@/lib/store";
+import { uid, todayStr, addDays, daysUntil, fmtDate, parseDate, isDriver, vehicleTitle } from "@/lib/store";
 import {
   type Up, card, input, select, btn, ghostBtn, pillBtn, fmtTime, findMember,
   Icon, type IconName, PageHeader, SectionHeader, CardHeader, Field, Avatar, MemberPill, MemberChip, IconButton, DueBadge, CopyButton, MemberSelect,
@@ -36,7 +36,7 @@ function Chip({ icon, children }: { icon: IconName; children: React.ReactNode })
   );
 }
 
-function Detail({ label, children }: { label: string; children: React.ReactNode }) {
+export function Detail({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="flex items-center gap-2 text-sm min-w-0">
       <span className="font-medium text-ink shrink-0">{label}</span>
@@ -45,7 +45,7 @@ function Detail({ label, children }: { label: string; children: React.ReactNode 
   );
 }
 
-function FormActions({ onSave, onCancel, saveLabel }: { onSave: () => void; onCancel: () => void; saveLabel: string }) {
+export function FormActions({ onSave, onCancel, saveLabel }: { onSave: () => void; onCancel: () => void; saveLabel: string }) {
   return (
     <div className="flex gap-2 mt-4">
       <button className={btn} onClick={onSave}>{saveLabel}</button>
@@ -57,14 +57,19 @@ function FormActions({ onSave, onCancel, saveLabel }: { onSave: () => void; onCa
 /* ================= Family ================= */
 
 function MemberForm({ initial, onSave, onCancel }: { initial?: FamilyMember; onSave: (m: Omit<FamilyMember, "id">) => void; onCancel: () => void }) {
-  const [f, setF] = useState<Omit<FamilyMember, "id">>(initial ?? { name: "", relationship: "Child", dob: "", allergies: "", bloodType: "", phone: "", email: "", color: COLORS[0], notes: "" });
+  const [f, setF] = useState<Omit<FamilyMember, "id">>(() => initial
+    ? { ...initial, isDriver: isDriver(initial) }
+    : { name: "", relationship: "Child", dob: "", allergies: "", bloodType: "", phone: "", email: "", color: COLORS[0], notes: "", isDriver: false });
+  const [driverTouched, setDriverTouched] = useState(!!initial);
+  const setDriver = (v: boolean) => { setDriverTouched(true); setF({ ...f, isDriver: v }); };
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value });
   return (
     <section className={`${card} mb-4`}>
       <CardHeader icon="users" title={initial ? `Edit ${initial.name}` : "Add a family member"} />
       <div className="grid sm:grid-cols-2 md:grid-cols-4 gap-3">
         <Field label="Name"><input autoFocus className={input} value={f.name} onChange={set("name")} /></Field>
-        <Field label="Role"><select className={select} value={f.relationship} onChange={set("relationship")}>{RELATIONSHIPS.map((r) => <option key={r}>{r}</option>)}</select></Field>
+        <Field label="Role"><select className={select} value={f.relationship}
+          onChange={(e) => setF({ ...f, relationship: e.target.value, isDriver: driverTouched ? f.isDriver : e.target.value !== "Child" })}>{RELATIONSHIPS.map((r) => <option key={r}>{r}</option>)}</select></Field>
         <Field label="Date of birth"><input type="date" className={input} value={f.dob} onChange={set("dob")} /></Field>
         <Field label="Blood type"><input className={input} value={f.bloodType} onChange={set("bloodType")} /></Field>
         <Field label="Allergies"><input className={input} value={f.allergies} onChange={set("allergies")} /></Field>
@@ -78,18 +83,30 @@ function MemberForm({ initial, onSave, onCancel }: { initial?: FamilyMember; onS
             ))}
           </div>
         </Field>
-        <Field label="Notes" className="sm:col-span-2 md:col-span-4"><input className={input} value={f.notes} onChange={set("notes")} /></Field>
+        <Field label="Driver">
+          <div className="inline-flex rounded-xl bg-sand p-1 w-full" role="radiogroup" aria-label="Driver">
+            {[true, false].map((v) => (
+              <button key={String(v)} type="button" role="radio" aria-checked={f.isDriver === v} onClick={() => setDriver(v)}
+                className={`flex-1 rounded-lg py-1 text-sm transition-colors ${f.isDriver === v ? "bg-white text-ink shadow-sm font-medium" : "text-dim hover:text-ink"}`}>{v ? "Yes" : "No"}</button>
+            ))}
+          </div>
+        </Field>
+        {f.isDriver && <>
+          <Field label="Driver's licence #"><input className={input} value={f.licenseNumber ?? ""} onChange={set("licenseNumber")} /></Field>
+          <Field label="Licence expires"><input type="date" className={input} value={f.licenseExpiry ?? ""} onChange={set("licenseExpiry")} /></Field>
+        </>}
+        <Field label="Notes" className={f.isDriver ? "" : "md:col-span-3"}><input className={input} value={f.notes} onChange={set("notes")} /></Field>
       </div>
-      <FormActions saveLabel={initial ? "Save changes" : "Add member"} onCancel={onCancel} onSave={() => f.name.trim() && onSave({ ...f, name: f.name.trim() })} />
+      <FormActions saveLabel={initial ? "Save changes" : "Add member"} onCancel={onCancel} onSave={() => f.name.trim() && onSave({ ...f, name: f.name.trim(), licenseNumber: f.isDriver ? f.licenseNumber?.trim() || undefined : undefined, licenseExpiry: f.isDriver ? f.licenseExpiry || undefined : undefined })} />
     </section>
   );
 }
 
-function PolicyForm({ s, initial, onSave, onCancel }: { s: PlannerState; initial?: InsurancePolicy; onSave: (p: Omit<InsurancePolicy, "id">) => void; onCancel: () => void }) {
+export function PolicyForm({ s, initial, defaults, onSave, onCancel }: { s: PlannerState; initial?: InsurancePolicy; defaults?: Partial<InsurancePolicy>; onSave: (p: Omit<InsurancePolicy, "id">) => void; onCancel: () => void }) {
   const [f, setF] = useState({
-    type: initial?.type ?? "Health", provider: initial?.provider ?? "", plan: initial?.plan ?? "", policyNumber: initial?.policyNumber ?? "", groupNumber: initial?.groupNumber ?? "",
+    type: initial?.type ?? defaults?.type ?? "Health", provider: initial?.provider ?? "", plan: initial?.plan ?? "", policyNumber: initial?.policyNumber ?? "", groupNumber: initial?.groupNumber ?? "",
     premium: initial?.premium ? String(initial.premium) : "", startDate: initial?.startDate ?? "", renewalDate: initial?.renewalDate ?? "", phone: initial?.phone ?? "", notes: initial?.notes ?? "",
-    coveredMemberIds: initial?.coveredMemberIds ?? s.members.map((m) => m.id),
+    coveredMemberIds: initial?.coveredMemberIds ?? defaults?.coveredMemberIds ?? s.members.map((m) => m.id),
   });
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value });
   const toggle = (id: string) => setF({ ...f, coveredMemberIds: f.coveredMemberIds.includes(id) ? f.coveredMemberIds.filter((x) => x !== id) : [...f.coveredMemberIds, id] });
@@ -160,6 +177,7 @@ export function Family({ s, up }: { s: PlannerState; up: Up }) {
       p.medications = p.medications.filter((x) => !medIds.has(x.id));
       p.doseLogs = p.doseLogs.filter((l) => !medIds.has(l.medicationId));
       p.policies.forEach((x) => { x.coveredMemberIds = x.coveredMemberIds.filter((id) => id !== m.id); });
+      p.vehicles?.forEach((v) => { v.driverIds = v.driverIds.filter((id) => id !== m.id); });
       [...p.tasks, ...p.events, ...p.infos].forEach((x) => { if (x.memberId === m.id) x.memberId = undefined; });
       return p;
     });
@@ -203,13 +221,23 @@ export function Family({ s, up }: { s: PlannerState; up: Up }) {
                 {m.bloodType && <p><span className="font-medium text-ink">Blood type</span><span className="text-ink ml-2">{m.bloodType}</span></p>}
                 {m.phone && <p className="flex items-center gap-2 text-dim"><Icon name="phone" className="w-3.5 h-3.5" />{m.phone}</p>}
                 {m.email && <p className="flex items-center gap-2 text-dim truncate"><Icon name="mail" className="w-3.5 h-3.5" />{m.email}</p>}
+                {isDriver(m) && m.licenseNumber && (
+                  <p className="flex items-center gap-2 text-dim"><Icon name="car" className="w-3.5 h-3.5" /><span className="font-mono text-[13px]">{m.licenseNumber}</span><CopyButton text={m.licenseNumber} /></p>
+                )}
+                {isDriver(m) && m.licenseExpiry && (
+                  <p className="flex flex-wrap items-center gap-2 text-dim">Licence expires {fmtDate(m.licenseExpiry)}{daysUntil(m.licenseExpiry) <= 60 && <DueBadge verb="Expires" days={daysUntil(m.licenseExpiry)} urgentWithin={30} />}</p>
+                )}
                 {m.notes && <p className="text-dim">{m.notes}</p>}
               </div>
-              {(medCount > 0 || polCount > 0) && (
+              {(medCount > 0 || polCount > 0 || isDriver(m)) && (
                 <div className="mt-auto pt-3">
                   <div className="border-t border-line pt-3 flex flex-wrap gap-2">
                     {medCount > 0 && <Chip icon="pill">{plural(medCount, "medication", "medications")}</Chip>}
                     {polCount > 0 && <Chip icon="shield">{plural(polCount, "insurance policy", "insurance policies")}</Chip>}
+                    {isDriver(m) && (() => {
+                      const cars = (s.vehicles ?? []).filter((v) => v.driverIds.includes(m.id));
+                      return <Chip icon="car">{cars.length ? `Drives ${cars.map((v) => v.name || vehicleTitle(v)).join(", ")}` : "Driver"}</Chip>;
+                    })()}
                   </div>
                 </div>
               )}
@@ -239,7 +267,7 @@ export function Family({ s, up }: { s: PlannerState; up: Up }) {
                 </div>
                 {p.renewalDate && <DueBadge verb="Renews" days={daysUntil(p.renewalDate)} />}
                 <IconButton icon="pencil" label={`Edit ${p.provider}`} onClick={() => setEditing({ kind: "policy", id: p.id })} />
-                <IconButton icon="trash" label={`Delete ${p.provider}`} onClick={() => confirm(`Delete ${p.provider}?`) && up((x) => { x.policies = x.policies.filter((y) => y.id !== p.id); return x; })} />
+                <IconButton icon="trash" label={`Delete ${p.provider}`} onClick={() => confirm(`Delete ${p.provider}?`) && up((x) => { x.policies = x.policies.filter((y) => y.id !== p.id); x.vehicles?.forEach((v) => { if (v.policyId === p.id) v.policyId = undefined; }); return x; })} />
               </div>
               <div className="mt-4 space-y-1.5">
                 {p.policyNumber && <Detail label="Policy #"><span className="font-mono text-[13px]">{p.policyNumber}</span><CopyButton text={p.policyNumber} /></Detail>}

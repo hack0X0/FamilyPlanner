@@ -11,6 +11,9 @@ export interface FamilyMember {
   email: string;
   color: string; // hex used for avatars/tags
   notes: string;
+  isDriver?: boolean; // unset (older data) = see isDriver() in store.ts
+  licenseNumber?: string;
+  licenseExpiry?: string;
 }
 
 export interface InsurancePolicy {
@@ -82,8 +85,15 @@ export interface CalEvent {
   id: ID;
   title: string;
   date: string;
-  time: string;
+  time: string; // HH:MM start
   memberId?: ID;
+  endTime?: string; // HH:MM; added later, so older events have none: treat as one hour
+  endDate?: string; // YYYY-MM-DD when the event ends on a later day; see eventRange()
+  location?: string;
+  notes?: string;
+  done?: boolean; // ticked off as completed
+  allDay?: boolean; // runs from midnight on `date` to midnight on `endDate` (exclusive); times are 00:00
+  icsUid?: string; // UID from an imported .ics file, so importing the same file twice doesn't duplicate events
 }
 
 export interface GroceryItem {
@@ -134,6 +144,42 @@ export interface Expense {
   date: string;
 }
 
+export type ServiceKind = "Oil change" | "Tires" | "Brakes" | "Battery" | "Inspection" | "Registration" | "Repair" | "Car wash" | "Other";
+
+export interface Vehicle {
+  id: ID;
+  name: string; // nickname, e.g. "Family SUV"
+  make: string;
+  model: string;
+  year: string;
+  color: string;
+  plate: string;
+  vin: string;
+  fuel: "Gas" | "Diesel" | "Hybrid" | "Electric";
+  driverIds: ID[];
+  mileage: number; // odometer, miles
+  mileageDate?: string; // when the odometer was last read
+  policyId?: ID; // its InsurancePolicy (shared with the Family page)
+  registrationExpiry?: string;
+  inspectionDue?: string;
+  oilEveryMiles?: number; // oil change interval; unset or Electric = no oil reminders
+  oilEveryMonths?: number;
+  tireSize?: string;
+  roadsidePhone?: string;
+  notes: string;
+}
+
+export interface ServiceRecord {
+  id: ID;
+  vehicleId: ID;
+  date: string;
+  kind: ServiceKind;
+  mileage?: number;
+  cost?: number;
+  shop: string;
+  notes: string;
+}
+
 export interface PlannerState {
   members: FamilyMember[];
   policies: InsurancePolicy[];
@@ -155,4 +201,6 @@ export interface PlannerState {
   waterGoal?: number; // glasses per day, default 8
   quotes?: Record<string, string>; // date -> the family's own quote for that day
   introDismissed?: boolean; // the "these are starter examples" banner
+  vehicles?: Vehicle[];
+  serviceRecords?: ServiceRecord[];
 }

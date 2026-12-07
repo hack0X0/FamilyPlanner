@@ -2,8 +2,10 @@
 
 import { useEffect, useState } from "react";
 import { usePlanner } from "@/lib/store";
-import { Dashboard, Calendar, Groceries, SelfCare, Workouts, Notes, Money, Settings } from "@/components/sections";
+import { Dashboard, Groceries, SelfCare, Workouts, Notes, Money, Settings } from "@/components/sections";
 import { Family, Medications } from "@/components/family";
+import { Calendar } from "@/components/calendar";
+import { Cars } from "@/components/cars";
 import { Icon, type IconName } from "@/components/ui";
 
 const TABS = [
@@ -11,6 +13,7 @@ const TABS = [
   { id: "family", label: "Family", short: "Family", icon: "users" },
   { id: "medications", label: "Medications", short: "Meds", icon: "pill" },
   { id: "calendar", label: "Calendar", short: "Calendar", icon: "calendar" },
+  { id: "cars", label: "Cars", short: "Cars", icon: "car" },
   { id: "groceries", label: "Groceries", short: "Shop", icon: "basket" },
   { id: "selfcare", label: "Self-Care", short: "Care", icon: "heart" },
   { id: "workouts", label: "Workouts", short: "Gym", icon: "dumbbell" },
@@ -63,12 +66,13 @@ export default function Home() {
 
       {/* Main */}
       <main className="md:ml-60">
-        <div className="max-w-[960px] mx-auto px-4 sm:px-6 lg:px-10 pt-5 md:pt-8 pb-28 md:pb-12">
+        <div className={`${tab === "calendar" ? "max-w-[1600px] lg:px-8" : "max-w-[960px] lg:px-10"} mx-auto px-4 sm:px-6 pt-5 md:pt-8 pb-28 md:pb-12`}>
           <p className="font-serif text-xl mb-4 md:hidden">Family Planner</p>
           {tab === "today" && <Dashboard s={state} up={update} go={go} />}
           {tab === "family" && <Family s={state} up={update} />}
           {tab === "medications" && <Medications s={state} up={update} />}
           {tab === "calendar" && <Calendar s={state} up={update} />}
+          {tab === "cars" && <Cars s={state} up={update} />}
           {tab === "groceries" && <Groceries s={state} up={update} />}
           {tab === "selfcare" && <SelfCare s={state} up={update} />}
           {tab === "workouts" && <Workouts s={state} up={update} />}

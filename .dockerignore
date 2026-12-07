@@ -1,0 +1,19 @@
+# Keep the build context small and free of local state
+node_modules
+.next
+out
+.git
+.gitignore
+.vscode
+.idea
+*.log
+npm-debug.log*
+.env*
+!.env.example
+Dockerfile
+.dockerignore
+docker-compose*.yml
+tsconfig.tsbuildinfo
+README.md
+CLAUDE.md
+.claude

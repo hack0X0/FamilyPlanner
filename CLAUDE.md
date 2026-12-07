@@ -13,6 +13,18 @@ npm run lint     # next lint: no ESLint config exists yet, so the first run asks
 npx tsc --noEmit -p .   # quick type check without building
 ```
 
+### Docker (production)
+
+```bash
+docker compose up -d --build   # build and run at http://localhost:3000
+docker build -t family-planner . && docker run -p 3000:3000 family-planner
+```
+
+- The [Dockerfile](Dockerfile) is a three-stage build (deps → build → runner) of Next's `output: "standalone"` server, set in [next.config.js](next.config.js). It runs as a non-root user with a health check.
+- [docker-compose.yml](docker-compose.yml) runs it read-only, with tmpfs for `/tmp` and `.next/cache` and all capabilities dropped. There's no volume, because all data lives in the browser.
+- If you add a `public/` folder, uncomment its `COPY` line in the Dockerfile.
+- In Git Bash, prefix `docker run` commands that use `/tmp`-style paths with `MSYS_NO_PATHCONV=1`.
+
 There's no test framework. To check a change, type-check it and look at the page in `npm run dev`.
 
 **Avoid running `npm run build` while `npm run dev` is running.** Both write to `.next/`, so the build breaks the dev server. Stop the dev server first, or just use `tsc`.
@@ -26,7 +38,7 @@ A single-page family planner built with Next.js 14 (App Router), React 18, TypeS
 [app/page.tsx](app/page.tsx) is the whole shell: a sidebar on desktop and a bottom tab bar on mobile.
 
 - Sections switch through local `tab` state, not the router.
-- `?tab=<id>` opens a section directly, for example `/?tab=medications`.
+- `?tab=<id>` opens a section directly, for example `/?tab=medications`. The calendar gets the full page width; other sections are capped at 960px.
 - To add a section, add an entry to `TABS` and a matching render line.
 
 ### State
@@ -52,7 +64,12 @@ Every section component takes `{ s, up }`.
   - refills due within 7 days, or 5 or fewer pills left;
   - insurance renewals and expiring documents within 60 days;
   - birthdays within 14 days.
-- Date helpers: `todayStr`, `monthStr`, `parseDate`, `addDays`, `daysUntil`, `fmtDate`.
+  - car registration or inspection within 30 days (or overdue), and oil changes due within 14 days or 500 miles.
+- Date helpers: `todayStr`, `monthStr`, `parseDate`, `addDays`, `daysUntil`, `fmtDate`, `dateAt`.
+- Event timing: always go through `eventRange()` (start/end Dates), `eventOnDate()` and `eventMinutesOn()` rather than comparing `event.date`, because events can span days.
+  - `endDate` is set only when an event ends on a later day.
+  - Without `endDate`, an `endTime` earlier than `time` means the next morning, and no `endTime` means one hour.
+  - Events also have optional `location`, `notes`, `done` (ticked off) and `allDay`. All-day events run 00:00 to 00:00 on `endDate`, which is exclusive, and show in the all-day strip. They're edited in `EventEditor` in [components/sections.tsx](components/sections.tsx) and exported to `.ics` as LOCATION and DESCRIPTION.
 
 ### Components
 
@@ -62,8 +79,22 @@ Every section component takes `{ s, up }`.
   - building blocks such as `PageHeader`, `SectionHeader`, `CardHeader`, `Avatar`, `MemberPill`, `MemberChip`, `CheckCircle`, `IconButton`, `Badge`, `DueBadge`, `CopyButton`, `EditableText`, `MemberSelect`, `PlusButton` and `Field`.
 - [components/doses.tsx](components/doses.tsx) has `dosesOn()` and `DoseList`. These are shared by Today, Medications and Calendar, and include the taken/skip toggles that adjust `quantityLeft`.
 - [components/sections.tsx](components/sections.tsx):
-  - Today (`Dashboard`) and `Calendar`, which share `EventList` and `TaskList`;
+  - Today (`Dashboard`), plus `EventList` and `TaskList`, which Today and the calendar share;
   - Groceries, SelfCare, Workouts, Notes, Money and Settings.
+- [components/calendar.tsx](components/calendar.tsx) is the calendar:
+  - Day, Week and Month views (`?view=day|week|month`). Day and week are an hourly grid; overlapping events sit side by side.
+  - Events are coloured by the assigned member's `color`; the person chips show or hide each person's events.
+  - Clicking an event opens `EventModal`: just that event, with done, edit, delete and a one-event .ics.
+  - Clicking a day or an empty time slot opens `DayModal`, with that day's events, tasks and doses. An empty slot pre-fills its start time.
+  - "Export .ics" downloads the events shown, built by `eventsToIcs()` in [lib/ics.ts](lib/ics.ts) with floating local times.
+  - "Import .ics" reads a file with `icsToEvents()` and shows `ImportModal` (a preview plus an optional person to assign) before anything is saved.
+    - The parser handles UTC, floating and TZID times, all-day events, DURATION, RRULE (expanded within ±1 year), EXDATE, RECURRENCE-ID, and cancelled events.
+    - Imported events keep their UID in `icsUid`, so importing the same file twice skips the duplicates. Export reuses that UID.
+- [components/cars.tsx](components/cars.tsx) is the Cars page (`?tab=cars`):
+  - `Vehicle` and `ServiceRecord` are kept in `s.vehicles` / `s.serviceRecords` (optional; read with `?? []`).
+  - Insurance is not stored on the car. `vehicle.policyId` links to an `InsurancePolicy`, so it also shows on the Family page, using `PolicyForm` exported from family.tsx.
+  - The car's driver picker lists members for whom `isDriver(m)` is true. That's `member.isDriver`, set on the Family page; when it's unset (older data), adults count as drivers and children don't. Drivers can have a licence number and expiry, which appear in Coming up within 60 days.
+  - `nextOilChange()` in [lib/store.ts](lib/store.ts) works out the next oil change from the last "Oil change" record and the interval, whichever of date or miles comes first. Logging a service with a higher mileage updates the odometer.
 - [components/family.tsx](components/family.tsx) holds `Family` and `Medications`:
   - Family covers members, insurance and important info, with inline add/edit forms.
   - Medications has the person filter, the dose list for a chosen day, the 7-day adherence chart, Refills, and per-person medication cards.

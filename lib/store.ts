@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import type { DoseLog, Medication, PlannerState } from "./types";
+import type { CalEvent, DoseLog, FamilyMember, Medication, PlannerState, Vehicle } from "./types";
 
 export const uid = () =>
   Math.random().toString(36).slice(2, 9) + Date.now().toString(36);
@@ -31,11 +31,78 @@ export const daysUntil = (ds: string) =>
 export const fmtDate = (ds: string) =>
   ds ? parseDate(ds).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "";
 
+/** A local Date for "YYYY-MM-DD" at "HH:MM", plus `plusMin` minutes. */
+export function dateAt(ds: string, hhmm = "00:00", plusMin = 0) {
+  const [y, mo, d] = ds.split("-").map(Number);
+  const [h, m] = hhmm.split(":").map(Number);
+  return new Date(y, mo - 1, d, h || 0, (m || 0) + plusMin);
+}
+
+/**
+ * When an event starts and ends. No end time: one hour.
+ * With `endDate` it can span days; without one, an end time before the start means the next morning
+ * (6:00 PM to 6:00 AM is overnight).
+ */
+export function eventRange(e: CalEvent) {
+  const start = dateAt(e.date, e.time);
+  let end: Date;
+  if (e.endDate && e.endDate !== e.date) end = dateAt(e.endDate, e.endTime || e.time);
+  else if (e.endTime) {
+    end = dateAt(e.date, e.endTime);
+    if (end < start) end = dateAt(addDays(e.date, 1), e.endTime);
+  } else end = dateAt(e.date, e.time, 60);
+  if (end <= start) end = dateAt(e.date, e.time, 60);
+  return { start, end };
+}
+
+/** Whether any part of the event falls on day `ds`. */
+export function eventOnDate(e: CalEvent, ds: string) {
+  const { start, end } = eventRange(e);
+  return start < dateAt(addDays(ds, 1)) && end > dateAt(ds);
+}
+
+/** The part of the event on day `ds`, in minutes after midnight (0–1440). */
+export function eventMinutesOn(e: CalEvent, ds: string): [number, number] {
+  const { start, end } = eventRange(e);
+  const a = start < dateAt(ds) ? 0 : start.getHours() * 60 + start.getMinutes();
+  const b = end >= dateAt(addDays(ds, 1)) ? 24 * 60 : end.getHours() * 60 + end.getMinutes();
+  return [a, Math.max(b, a + 1)];
+}
+
+/** "YYYY-MM-DD" plus whole months (clamped to the month's last day). */
+export function addMonths(ds: string, n: number) {
+  const d = parseDate(ds);
+  const day = d.getDate();
+  d.setDate(1); d.setMonth(d.getMonth() + n);
+  d.setDate(Math.min(day, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()));
+  return todayStr(d);
+}
+
+/**
+ * When a vehicle's next oil change is due, from its last logged oil change and its interval (months and/or miles),
+ * whichever comes first. `null` when it has no interval or is electric; `last` is undefined when none is logged yet.
+ */
+export function nextOilChange(s: PlannerState, v: Vehicle) {
+  if (v.fuel === "Electric" || (!v.oilEveryMiles && !v.oilEveryMonths)) return null;
+  const last = (s.serviceRecords ?? []).filter((r) => r.vehicleId === v.id && r.kind === "Oil change").sort((a, b) => b.date.localeCompare(a.date))[0];
+  if (!last) return { last: undefined };
+  const date = v.oilEveryMonths ? addMonths(last.date, v.oilEveryMonths) : undefined;
+  const miles = v.oilEveryMiles && last.mileage != null ? last.mileage + v.oilEveryMiles : undefined;
+  return { last, date, days: date ? daysUntil(date) : undefined, miles, milesLeft: miles != null ? miles - v.mileage : undefined };
+}
+
+/** Whether a member drives. Older saved data has no answer, so adults count as drivers and children don't. */
+export const isDriver = (m: FamilyMember) => m.isDriver ?? m.relationship !== "Child";
+
+/** A vehicle's display name: "2019 Example Crossover". */
+export const vehicleTitle = (v: Vehicle) => [v.year, v.make, v.model].filter(Boolean).join(" ") || v.name || "Vehicle";
+
 const KEY = "family-planner-v1";
 
 export function seedState(): PlannerState {
   const t = todayStr();
   const m1 = uid(), m2 = uid(), m3 = uid();
+  const autoPolicy = uid(), car1 = uid(), car2 = uid();
   const healthRenews = addDays(t, 45), autoRenews = addDays(t, 120);
 
   const medications: Medication[] = [
@@ -56,13 +123,13 @@ export function seedState(): PlannerState {
 
   return {
     members: [
-      { id: m1, name: "Alex Morgan", relationship: "Parent", dob: "1991-04-12", allergies: "None known", bloodType: "O+", phone: "(555) 010-1001", email: "", color: "#5f7a6b", notes: "Example member — edit or delete." },
-      { id: m2, name: "Jordan Morgan", relationship: "Parent", dob: "1993-09-03", allergies: "Seasonal pollen", bloodType: "", phone: "(555) 010-1002", email: "", color: "#c47f5a", notes: "" },
-      { id: m3, name: "Sam Morgan", relationship: "Child", dob: "2020-10-29", allergies: "Peanuts", bloodType: "", phone: "", email: "", color: "#7a8fb5", notes: "Carries an EpiPen in the school bag." },
+      { id: m1, name: "Alex Morgan", relationship: "Parent", dob: "1991-04-12", allergies: "None known", bloodType: "O+", phone: "(555) 010-1001", email: "", color: "#5f7a6b", notes: "Example member — edit or delete.", isDriver: true, licenseNumber: "D123-4567-8901", licenseExpiry: addDays(t, 400) },
+      { id: m2, name: "Jordan Morgan", relationship: "Parent", dob: "1993-09-03", allergies: "Seasonal pollen", bloodType: "", phone: "(555) 010-1002", email: "", color: "#c47f5a", notes: "", isDriver: true, licenseNumber: "D987-6543-2109", licenseExpiry: addDays(t, 50) },
+      { id: m3, name: "Sam Morgan", relationship: "Child", dob: "2020-10-29", allergies: "Peanuts", bloodType: "", phone: "", email: "", color: "#7a8fb5", notes: "Carries an EpiPen in the school bag.", isDriver: false },
     ],
     policies: [
       { id: uid(), type: "Health", provider: "Example Health Plan", plan: "Family PPO", policyNumber: "EXAMPLE-001", groupNumber: "GRP-EXAMPLE", coveredMemberIds: [m1, m2, m3], premium: 420, startDate: addDays(healthRenews, -365), renewalDate: healthRenews, phone: "(555) 010-2000", notes: "Example policy — replace with your real plan details." },
-      { id: uid(), type: "Auto", provider: "Example Auto Insurance", plan: "Two cars, full coverage", policyNumber: "EXAMPLE-AUTO-002", groupNumber: "", coveredMemberIds: [m1, m2], premium: 165, startDate: addDays(autoRenews, -300), renewalDate: autoRenews, phone: "(555) 010-2001", notes: "" },
+      { id: autoPolicy, type: "Auto", provider: "Example Auto Insurance", plan: "Two cars, full coverage", policyNumber: "EXAMPLE-AUTO-002", groupNumber: "", coveredMemberIds: [m1, m2], premium: 165, startDate: addDays(autoRenews, -300), renewalDate: autoRenews, phone: "(555) 010-2001", notes: "" },
     ],
     infos: [
       { id: uid(), category: "Doctor", label: "Sam's pediatrician (example)", detail: "(555) 010-3000", memberId: m3, notes: "" },
@@ -83,9 +150,17 @@ export function seedState(): PlannerState {
       { id: uid(), name: "Journal", log: {} },
     ],
     events: [
-      { id: uid(), title: "Morning focus block", date: t, time: "09:00", memberId: m2 },
-      { id: uid(), title: "Lunch walk", date: t, time: "12:30" },
-      { id: uid(), title: "Evening wind-down", date: t, time: "20:00" },
+      { id: uid(), title: "Morning focus block", date: t, time: "09:00", endTime: "10:30", memberId: m2 },
+      { id: uid(), title: "Lunch walk", date: t, time: "12:30", endTime: "13:15" },
+      { id: uid(), title: "Evening wind-down", date: t, time: "20:00", endTime: "21:00" },
+      { id: uid(), title: "Grocery run", date: addDays(t, -1), time: "10:00", endTime: "11:30", memberId: m1, done: true },
+      { id: uid(), title: "Swim lesson", date: addDays(t, 1), time: "16:00", endTime: "17:00", memberId: m3 },
+      { id: uid(), title: "Dentist check-up", date: addDays(t, 2), time: "11:00", endTime: "12:00", memberId: m2, location: "Example Dental, 12 Main St", notes: "Bring the insurance card. Ask about the night guard." },
+      { id: uid(), title: "Parent–teacher meeting", date: addDays(t, 2), time: "15:30", endTime: "16:30", memberId: m1 },
+      { id: uid(), title: "Playdate at the park", date: addDays(t, 3), time: "14:00", endTime: "16:00", memberId: m3 },
+      { id: uid(), title: "Family movie night", date: addDays(t, 4), time: "19:00", endTime: "21:00" },
+      { id: uid(), title: "Night shift", date: addDays(t, 1), time: "18:00", endDate: addDays(t, 2), endTime: "06:00", memberId: m2 },
+      { id: uid(), title: "Coffee with a friend", date: addDays(t, 5), time: "10:30", endTime: "11:30", memberId: m1 },
     ],
     groceries: [
       { id: uid(), name: "Milk", category: "Dairy", qty: 1, done: false },
@@ -104,6 +179,20 @@ export function seedState(): PlannerState {
     waterGoal: 8,
     quotes: {},
     introDismissed: false,
+    vehicles: [
+      { id: car1, name: "Family SUV", make: "Example", model: "Crossover", year: "2019", color: "Silver", plate: "EXA-1001", vin: "1EXAMPLE0VIN00001", fuel: "Gas",
+        driverIds: [m1, m2], mileage: 48210, mileageDate: addDays(t, -3), policyId: autoPolicy, registrationExpiry: addDays(t, 24), inspectionDue: addDays(t, 75),
+        oilEveryMiles: 5000, oilEveryMonths: 6, tireSize: "225/65R17", roadsidePhone: "(555) 010-2002", notes: "Spare key in the kitchen drawer." },
+      { id: car2, name: "Commuter", make: "Example", model: "Hatchback", year: "2022", color: "Blue", plate: "EXA-2002", vin: "1EXAMPLE0VIN00002", fuel: "Hybrid",
+        driverIds: [m2], mileage: 21480, mileageDate: addDays(t, -10), policyId: autoPolicy, registrationExpiry: addDays(t, 190), inspectionDue: addDays(t, 210),
+        oilEveryMiles: 7500, oilEveryMonths: 12, tireSize: "205/55R16", roadsidePhone: "(555) 010-2002", notes: "" },
+    ],
+    serviceRecords: [
+      { id: uid(), vehicleId: car1, date: addDays(t, -170), kind: "Oil change", mileage: 43600, cost: 79, shop: "Example Auto Care", notes: "Synthetic 0W-20" },
+      { id: uid(), vehicleId: car1, date: addDays(t, -95), kind: "Tires", mileage: 45900, cost: 640, shop: "Example Tire Shop", notes: "Four new all-season tires" },
+      { id: uid(), vehicleId: car1, date: addDays(t, -20), kind: "Car wash", cost: 18, shop: "", notes: "" },
+      { id: uid(), vehicleId: car2, date: addDays(t, -60), kind: "Oil change", mileage: 18900, cost: 85, shop: "Example Auto Care", notes: "" },
+    ],
   };
 }
 
@@ -177,6 +266,19 @@ export function buildAlerts(s: PlannerState) {
   });
   s.infos.forEach((i) => {
     if (within(i.expiryDate, 60)) out.push({ kind: "Expiring", text: `${i.label} expires ${fmtDate(i.expiryDate!)}` });
+  });
+  s.members.forEach((m) => {
+    if (isDriver(m) && m.licenseExpiry && daysUntil(m.licenseExpiry) <= 60)
+      out.push({ kind: "Licence", text: `${m.name.split(" ")[0]}'s driver's licence ${daysUntil(m.licenseExpiry) < 0 ? "expired" : "expires"} ${fmtDate(m.licenseExpiry)}` });
+  });
+  (s.vehicles ?? []).forEach((v) => {
+    const car = v.name || vehicleTitle(v);
+    const soon = (ds?: string) => !!ds && daysUntil(ds) <= 30; // includes overdue
+    if (soon(v.registrationExpiry)) out.push({ kind: "Car", text: `${car}: registration ${daysUntil(v.registrationExpiry!) < 0 ? "expired" : "renews"} ${fmtDate(v.registrationExpiry!)}` });
+    if (soon(v.inspectionDue)) out.push({ kind: "Car", text: `${car}: inspection due ${fmtDate(v.inspectionDue!)}` });
+    const oil = nextOilChange(s, v);
+    if (oil?.last && ((oil.days ?? 99) <= 14 || (oil.milesLeft ?? 9999) <= 500))
+      out.push({ kind: "Car", text: `${car}: oil change due ${[oil.date && fmtDate(oil.date), oil.miles != null && `${oil.miles.toLocaleString()} mi`].filter(Boolean).join(" or ")}` });
   });
   const now = parseDate(todayStr());
   s.members.forEach((m) => {

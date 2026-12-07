@@ -1,10 +1,10 @@
 "use client";
 
 import { useRef, useState } from "react";
-import type { PlannerState } from "@/lib/types";
-import { uid, todayStr, monthStr, buildAlerts, parseDate } from "@/lib/store";
+import type { CalEvent, PlannerState } from "@/lib/types";
+import { uid, todayStr, monthStr, buildAlerts, parseDate, addDays, eventRange, eventOnDate } from "@/lib/store";
 import {
-  type Up, card, input, select, btn, linkBtn, eyebrow, fmtTime, findMember,
+  type Up, card, input, select, btn, ghostBtn, linkBtn, eyebrow, fmtTime, findMember,
   Icon, PageHeader, CardHeader, MemberPill, MemberChip, CheckCircle, IconButton, EditableText, MemberSelect, PlusButton, Badge,
 } from "@/components/ui";
 import { DoseList, dosesOn } from "@/components/doses";
@@ -39,49 +39,179 @@ function streak(log: Record<string, boolean>) {
 
 /* ---------- Shared lists (Today + Calendar) ---------- */
 
-function EventList({ s, up, date }: { s: PlannerState; up: Up; date: string }) {
-  const [editId, setEditId] = useState<string | null>(null);
-  const [ev, setEv] = useState({ time: "09:00", title: "", memberId: "" });
-  const events = s.events.filter((x) => x.date === date).sort((a, b) => a.time.localeCompare(b.time));
+/** One hour after "HH:MM", capped at 23:59. */
+export function plusHour(hhmm: string) {
+  const [h, m] = hhmm.split(":").map(Number);
+  return h >= 23 ? "23:59" : `${String(h + 1).padStart(2, "0")}:${String(m || 0).padStart(2, "0")}`;
+}
+
+type Range = { date: string; time: string; endDate: string; endTime: string; allDay?: boolean }; // endDate is inclusive for all-day ranges
+
+/** Keeps a start/end pair sensible as the user edits it: an end time before the start rolls the end over to the next day. */
+function nextRange(r: Range, k: "date" | "time" | "endDate" | "endTime", v: string): Range {
+  const n = { ...r, [k]: v };
+  if (k === "date" && v) {
+    const shift = Math.round((parseDate(v).getTime() - parseDate(r.date).getTime()) / 86400000);
+    n.endDate = addDays(r.endDate || r.date, shift);
+  }
+  if (!n.endDate || n.endDate < n.date) n.endDate = n.date;
+  if (n.allDay) return n;
+  if (k === "time" && n.endDate === n.date && n.endTime <= v) n.endTime = plusHour(v);
+  if (k === "endTime" && n.endDate === n.date && v && v <= n.time) n.endDate = addDays(n.date, 1);
+  if (k === "endDate" && n.endDate === n.date && n.endTime <= n.time) n.endTime = plusHour(n.time);
+  return n;
+}
+
+const rangeToEvent = (r: Range) => r.allDay
+  ? { date: r.date, time: "00:00", endTime: "00:00", endDate: addDays(r.endDate > r.date ? r.endDate : r.date, 1), allDay: true }
+  : { date: r.date, time: r.time || "09:00", endTime: r.endTime || undefined, endDate: r.endDate && r.endDate !== r.date ? r.endDate : undefined, allDay: undefined };
+
+/** The editable range for an event; all-day events show their last day rather than the midnight they end at. */
+function rangeOf(e: CalEvent): Range {
+  const { end } = eventRange(e);
+  if (e.allDay) return { date: e.date, time: "09:00", endDate: addDays(todayStr(end), -1) < e.date ? e.date : addDays(todayStr(end), -1), endTime: "10:00", allDay: true };
+  return { date: e.date, time: e.time, endDate: todayStr(end), endTime: `${String(end.getHours()).padStart(2, "0")}:${String(end.getMinutes()).padStart(2, "0")}` };
+}
+
+const dayShort = (ds: string) => parseDate(ds).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+
+/** Start date + time → end date + time. */
+function RangeFields({ r, set }: { r: Range; set: (r: Range) => void }) {
+  const f = `${input} !w-auto min-w-0`;
+  return (
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 basis-full">
+      <div className="flex items-center gap-2">
+        <span className="text-xs text-dim w-9 shrink-0">Starts</span>
+        <input type="date" aria-label="Start date" className={f} value={r.date} onChange={(x) => set(nextRange(r, "date", x.target.value))} />
+        {!r.allDay && <input type="time" aria-label="Start time" className={f} value={r.time} onChange={(x) => set(nextRange(r, "time", x.target.value))} />}
+      </div>
+      <div className="flex items-center gap-2">
+        <span className="text-xs text-dim w-9 shrink-0">Ends</span>
+        <input type="date" aria-label="End date" min={r.date} className={f} value={r.endDate} onChange={(x) => set(nextRange(r, "endDate", x.target.value))} />
+        {!r.allDay && <input type="time" aria-label="End time" className={f} value={r.endTime} onChange={(x) => set(nextRange(r, "endTime", x.target.value))} />}
+      </div>
+      <label className="flex items-center gap-1.5 text-sm text-ink cursor-pointer select-none">
+        <input type="checkbox" checked={!!r.allDay} onChange={(x) => set({ ...r, allDay: x.target.checked })} />All day
+      </label>
+    </div>
+  );
+}
+
+/** Location and notes inputs, shared by the editor and the add row. */
+function DetailFields({ location, notes, set }: { location: string; notes: string; set: (d: { location: string; notes: string }) => void }) {
+  return (
+    <div className="flex flex-col gap-2 basis-full">
+      <div className="relative">
+        <Icon name="pin" className="w-4 h-4 text-dim absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+        <input aria-label="Location" placeholder="Location (address or place)" className={`${input} pl-9`} value={location} onChange={(x) => set({ location: x.target.value, notes })} />
+      </div>
+      <textarea aria-label="Notes" placeholder="Notes" rows={2} className={`${input} resize-y min-h-[64px]`} value={notes} onChange={(x) => set({ location, notes: x.target.value })} />
+    </div>
+  );
+}
+
+export const mapsUrl = (place: string) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(place)}`;
+
+export function EventEditor({ s, up, e, onClose }: { s: PlannerState; up: Up; e: CalEvent; onClose: () => void }) {
+  const [title, setTitle] = useState(e.title);
+  const [memberId, setMemberId] = useState(e.memberId ?? "");
+  const [det, setDet] = useState({ location: e.location ?? "", notes: e.notes ?? "" });
+  const [r, setR] = useState<Range>(() => rangeOf(e));
+  const save = () => {
+    if (!title.trim()) return;
+    up((p) => {
+      const y = p.events.find((z) => z.id === e.id)!;
+      Object.assign(y, { title: title.trim(), memberId: memberId || undefined, location: det.location.trim() || undefined, notes: det.notes.trim() || undefined }, rangeToEvent(r));
+      return p;
+    });
+    onClose();
+  };
+  return (
+    <div className="flex flex-wrap gap-2 py-3 border-b border-line last:border-0">
+      <input autoFocus aria-label="Event title" className={`${input} basis-[200px] grow`} value={title} onChange={(x) => setTitle(x.target.value)}
+        onKeyDown={(x) => { if (x.key === "Enter") save(); if (x.key === "Escape") onClose(); }} />
+      <MemberSelect s={s} value={memberId} onChange={setMemberId} className="basis-[140px] grow-0 shrink-0" />
+      <RangeFields r={r} set={setR} />
+      <DetailFields location={det.location} notes={det.notes} set={setDet} />
+      <div className="flex gap-2 basis-full">
+        <button className={btn} onClick={save}>Save</button>
+        <button className={ghostBtn} onClick={onClose}>Cancel</button>
+      </div>
+    </div>
+  );
+}
+
+export function EventList({ s, up, date, defaultTime = "09:00", initialEditId }: { s: PlannerState; up: Up; date: string; defaultTime?: string; initialEditId?: string }) {
+  const [editId, setEditId] = useState<string | null>(initialEditId ?? null);
+  const blank = (): Range => ({ date, time: defaultTime, endDate: defaultTime >= "23:00" ? addDays(date, 1) : date, endTime: defaultTime >= "23:00" ? "00:00" : plusHour(defaultTime) });
+  const [r, setR] = useState<Range>(blank);
+  const [ev, setEv] = useState({ title: "", memberId: "" });
+  const [det, setDet] = useState({ location: "", notes: "" });
+  const [more, setMore] = useState(false);
+  const events = s.events.filter((x) => eventOnDate(x, date)).sort((a, b) => eventRange(a).start.getTime() - eventRange(b).start.getTime());
   const add = () => {
     if (!ev.title.trim()) return;
-    up((p) => { p.events.push({ id: uid(), title: ev.title.trim(), date, time: ev.time || "09:00", memberId: ev.memberId || undefined }); return p; });
-    setEv({ ...ev, title: "" });
+    up((p) => {
+      p.events.push({ id: uid(), title: ev.title.trim(), memberId: ev.memberId || undefined, location: det.location.trim() || undefined, notes: det.notes.trim() || undefined, ...rangeToEvent(r) });
+      return p;
+    });
+    setEv({ ...ev, title: "" }); setDet({ location: "", notes: "" });
   };
   return (
     <>
       {events.length === 0 && <p className="text-sm text-dim py-2">Nothing scheduled.</p>}
       <div>
         {events.map((e) => {
-          const editing = editId === e.id;
+          if (editId === e.id) return <EventEditor key={e.id} s={s} up={up} e={e} onClose={() => setEditId(null)} />;
+          const m = findMember(s, e.memberId);
+          const { end } = eventRange(e);
+          const endDs = todayStr(end), endHm = `${String(end.getHours()).padStart(2, "0")}:${String(end.getMinutes()).padStart(2, "0")}`;
           return (
-            <div key={e.id} className="flex items-center gap-3 py-3 border-b border-line last:border-0">
-              {editing ? (
-                <input type="time" className="bg-sand rounded-lg px-2 py-1 text-sm w-[100px] outline-none" value={e.time}
-                  onChange={(x) => up((p) => { p.events.find((y) => y.id === e.id)!.time = x.target.value; return p; })} />
-              ) : <span className="w-[68px] shrink-0 text-sm text-accent-dark">{fmtTime(e.time)}</span>}
-              <div className="flex-1 min-w-0">
-                <EditableText value={e.title} editing={editing} className="text-sm text-ink"
-                  onDone={(v) => { if (v !== null && v.trim()) up((p) => { p.events.find((y) => y.id === e.id)!.title = v.trim(); return p; }); setEditId(null); }} />
-              </div>
-              <MemberPill m={findMember(s, e.memberId)} />
-              <IconButton icon="pencil" label="Edit event" active={editing} onClick={() => setEditId(editing ? null : e.id)} />
+            <div key={e.id} className="flex items-start gap-3 py-3 border-b border-line last:border-0">
+              <span className="w-1 self-stretch rounded-full shrink-0" style={{ background: m?.color ?? "#cfd4cd" }} />
+              <span className="pt-0.5"><CheckCircle checked={!!e.done} label={e.done ? `Mark "${e.title}" not done` : `Mark "${e.title}" done`}
+                onClick={() => up((p) => { const y = p.events.find((z) => z.id === e.id)!; y.done = !y.done; return p; })} /></span>
+              <span className={`w-[88px] shrink-0 leading-tight pt-0.5 ${e.done ? "opacity-60" : ""}`}>
+                {e.allDay ? (() => {
+                  const lastDay = addDays(endDs, -1);
+                  return <>
+                    <span className="block text-sm text-accent-dark">All day</span>
+                    {lastDay > e.date && <span className="block text-xs text-dim">{dayShort(e.date)} – {dayShort(lastDay)}</span>}
+                  </>;
+                })() : <>
+                  <span className="block text-sm text-accent-dark">{e.date === date ? fmtTime(e.time) : <>from <span className="text-xs">{dayShort(e.date)}</span></>}</span>
+                  {(e.endTime || endDs !== e.date) && <span className="block text-xs text-dim">to {endDs !== date ? `${dayShort(endDs)}, ` : ""}{fmtTime(endHm)}</span>}
+                </>}
+              </span>
+              <span className="flex-1 min-w-0 pt-0.5">
+                <span className={`block truncate text-sm ${e.done ? "line-through text-dim" : "text-ink"}`} title={e.title}>{e.title}</span>
+                {m && <span className="mt-1 block"><MemberPill m={m} /></span>}
+                {e.location && (
+                  <a href={mapsUrl(e.location)} target="_blank" rel="noopener noreferrer" className="mt-0.5 flex items-center gap-1 text-xs text-dim hover:text-accent-dark min-w-0" title="Open in Google Maps">
+                    <Icon name="pin" className="w-3.5 h-3.5 shrink-0" /><span className="truncate">{e.location}</span>
+                  </a>
+                )}
+                {e.notes && <span className="mt-0.5 block text-xs text-dim whitespace-pre-line line-clamp-3">{e.notes}</span>}
+              </span>
+              <IconButton icon="pencil" label="Edit event" onClick={() => setEditId(e.id)} />
               <IconButton icon="trash" label="Delete event" onClick={() => up((p) => { p.events = p.events.filter((y) => y.id !== e.id); return p; })} />
             </div>
           );
         })}
       </div>
       <div className="flex flex-wrap gap-2 mt-3">
-        <input type="time" aria-label="Event time" className={`${input} basis-[124px] grow-0 shrink-0`} value={ev.time} onChange={(e) => setEv({ ...ev, time: e.target.value })} />
-        <input className={`${input} basis-[150px] grow`} placeholder="Add an event…" value={ev.title} onChange={(e) => setEv({ ...ev, title: e.target.value })} onKeyDown={(e) => e.key === "Enter" && add()} />
-        <MemberSelect s={s} value={ev.memberId} onChange={(id) => setEv({ ...ev, memberId: id })} className="basis-[150px] grow-0 shrink-0" />
+        <input className={`${input} basis-[180px] grow`} placeholder="Add an event…" value={ev.title} onChange={(e) => setEv({ ...ev, title: e.target.value })} onKeyDown={(e) => e.key === "Enter" && add()} />
+        <MemberSelect s={s} value={ev.memberId} onChange={(id) => setEv({ ...ev, memberId: id })} className="basis-[140px] grow-0 shrink-0" />
         <PlusButton label="Add event" onClick={add} />
+        <RangeFields r={r} set={setR} />
+        {more ? <DetailFields location={det.location} notes={det.notes} set={setDet} />
+          : <button type="button" onClick={() => setMore(true)} className={`${linkBtn} inline-flex items-center gap-1`}><Icon name="plus" className="w-3.5 h-3.5" />Location &amp; notes</button>}
       </div>
     </>
   );
 }
 
-function TaskList({ s, up, date, memberPicker, placeholder = "Add a task…", empty = "No tasks." }: { s: PlannerState; up: Up; date: string; memberPicker?: boolean; placeholder?: string; empty?: string }) {
+export function TaskList({ s, up, date, memberPicker, placeholder = "Add a task…", empty = "No tasks." }: { s: PlannerState; up: Up; date: string; memberPicker?: boolean; placeholder?: string; empty?: string }) {
   const [editId, setEditId] = useState<string | null>(null);
   const [task, setTask] = useState({ title: "", memberId: "" });
   const tasks = s.tasks.filter((x) => x.date === date);
@@ -299,87 +429,6 @@ export function Dashboard({ s, up, go }: { s: PlannerState; up: Up; go: (tab: "c
               </button>
             </div>
           </div>
-        </section>
-      </div>
-    </div>
-  );
-}
-
-/* ---------- Calendar ---------- */
-
-export function Calendar({ s, up }: { s: PlannerState; up: Up }) {
-  const t = todayStr();
-  const [cursor, setCursor] = useState(() => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1); });
-  const [selected, setSelected] = useState(t);
-  const y = cursor.getFullYear(), mo = cursor.getMonth();
-  const firstDay = new Date(y, mo, 1).getDay();
-  const daysInMonth = new Date(y, mo + 1, 0).getDate();
-  const cells: (string | null)[] = [
-    ...Array.from({ length: firstDay }, () => null),
-    ...Array.from({ length: daysInMonth }, (_, i) => `${y}-${String(mo + 1).padStart(2, "0")}-${String(i + 1).padStart(2, "0")}`),
-  ];
-  while (cells.length % 7) cells.push(null);
-
-  const chipsFor = (ds: string) => [
-    ...s.events.filter((e) => e.date === ds).sort((a, b) => a.time.localeCompare(b.time)).map((e) => ({ id: e.id, text: e.title, cls: "bg-water-soft" })),
-    ...s.tasks.filter((x) => x.date === ds).map((x) => ({ id: x.id, text: x.title, cls: `bg-clay-soft ${x.done ? "line-through text-dim" : ""}` })),
-    ...s.members.filter((m) => m.dob && m.dob.slice(5) === ds.slice(5)).map((m) => ({ id: m.id, text: `🎂 ${m.name.split(" ")[0]}`, cls: "bg-accent-soft" })),
-  ];
-  const birthdays = s.members.filter((m) => m.dob && m.dob.slice(5) === selected.slice(5));
-  const goToday = () => { const d = new Date(); setCursor(new Date(d.getFullYear(), d.getMonth(), 1)); setSelected(t); };
-
-  return (
-    <div>
-      <PageHeader
-        title={cursor.toLocaleDateString(undefined, { month: "long" })}
-        sub={String(y)}
-        right={<>
-          <button onClick={goToday} className="rounded-full border border-line bg-white px-4 py-1.5 text-sm text-ink hover:bg-sand">Today</button>
-          <IconButton icon="left" label="Previous month" onClick={() => setCursor(new Date(y, mo - 1, 1))} />
-          <IconButton icon="right" label="Next month" onClick={() => setCursor(new Date(y, mo + 1, 1))} />
-        </>}
-      />
-      <div className="grid lg:grid-cols-[minmax(0,1fr)_340px] gap-5 items-start">
-        <section className={`${card} !p-4`}>
-          <div className="grid grid-cols-7 gap-1">
-            {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d) => (
-              <div key={d} className="text-center text-[11px] font-medium tracking-[0.1em] uppercase text-dim py-2">{d}</div>
-            ))}
-            {cells.map((ds, i) => {
-              if (ds === null) return <div key={i} className="min-h-[92px]" />;
-              const chips = chipsFor(ds);
-              const isSel = ds === selected, isToday = ds === t;
-              return (
-                <button key={i} onClick={() => setSelected(ds)}
-                  className={`min-h-[92px] min-w-0 rounded-xl p-1.5 flex flex-col items-center gap-1 text-left transition-colors ${isSel ? "bg-accent-soft ring-2 ring-accent" : "hover:bg-sand"}`}>
-                  <span className={`text-sm flex items-center justify-center ${isToday ? "w-6 h-6 rounded-full bg-accent text-white text-xs font-medium" : "h-6 text-ink"}`}>
-                    {Number(ds.slice(8))}
-                  </span>
-                  {chips.slice(0, 2).map((c) => (
-                    <span key={c.id} className={`w-full truncate text-[10px] leading-tight rounded-md px-1 py-0.5 text-ink ${c.cls}`}>{c.text}</span>
-                  ))}
-                  {chips.length > 2 && <span className="text-[10px] text-dim">+{chips.length - 2} more</span>}
-                </button>
-              );
-            })}
-          </div>
-        </section>
-
-        <section className={card}>
-          <div className="flex items-center gap-2 mb-2">
-            <Icon name="calendar" className="w-4 h-4 text-dim" />
-            <h3 className="text-[15px] font-medium text-ink">{parseDate(selected).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })}</h3>
-          </div>
-          {birthdays.map((m) => <p key={m.id} className="text-sm text-ink py-1">🎂 {m.name}&apos;s birthday</p>)}
-
-          <p className={`${eyebrow} mt-4`}>Events</p>
-          <EventList key={`e${selected}`} s={s} up={up} date={selected} />
-
-          <p className={`${eyebrow} mt-6`}>Tasks</p>
-          <TaskList key={`t${selected}`} s={s} up={up} date={selected} placeholder="Add a task for this day…" empty="No tasks due this day." />
-
-          <p className={`${eyebrow} mt-6 flex items-center gap-1.5`}><Icon name="pill" className="w-3.5 h-3.5" />Medications</p>
-          <DoseList s={s} up={up} date={selected} empty="No doses this day." />
         </section>
       </div>
     </div>
