@@ -38,14 +38,31 @@ npm run dev
 
 ## Data
 
-Everything saves to the browser's localStorage on every change — no backend,
-no login, works offline. Settings in the sidebar export/import a JSON backup.
+With PostgreSQL configured (`DATABASE_URL`), the whole planner is stored as one
+JSONB row and shared by every device that opens the app. Each browser keeps a
+cached copy, so it still works offline and catches up later. Without a database
+it falls back to the original mode: localStorage only, no backend.
+
+```bash
+cp .env.example .env          # set POSTGRES_PASSWORD (and BASIC_AUTH_* if others can reach it)
+docker compose up -d --build  # app + Postgres → http://localhost:3000
+
+# or develop locally against this repo's Supabase stack (Docker):
+npm run db:start              # Postgres on 127.0.0.1:57322, Studio on http://127.0.0.1:57323
+# .env.local: DATABASE_URL=postgres://postgres:postgres@127.0.0.1:57322/postgres
+npm run dev
+```
+
+The table is created on first use. On first connection, the browser's existing
+data is uploaded, so nothing is lost when switching over. There are no user
+accounts yet: set `BASIC_AUTH_USER` / `BASIC_AUTH_PASSWORD` to put a password on
+the app and API. Settings in the sidebar still export/import a JSON backup.
 
 ## Where to take it next
 
-1. **Accounts + sync:** add NextAuth and move `lib/store.ts` persistence to an API
-   route backed by Postgres (Prisma + Supabase/Neon) so each family member can
-   sign in and share one planner.
+1. **Accounts:** Postgres sync is in place (`lib/db.ts`, `app/api/planner`). Add
+   NextAuth so each family member signs in, and key `planners.id` by household
+   instead of `PLANNER_ID`.
 2. **Reminders:** a cron job (Vercel Cron) hitting an API route to send dose /
    refill / renewal notifications by email or push.
 3. **Mobile:** wrap with Capacitor, or rebuild the shell in Expo reusing

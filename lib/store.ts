@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { CalEvent, DoseLog, FamilyMember, Medication, PlannerState, Vehicle } from "./types";
 
 export const uid = () =>
@@ -196,21 +196,196 @@ export function seedState(): PlannerState {
   };
 }
 
+/** Sync bookkeeping kept next to the cached state: the server version it was based on, and whether it has unsaved edits. */
+const SYNC_KEY = KEY + "-sync";
+/** The local copy that lost a save conflict, kept so nothing is silently thrown away. */
+const CONFLICT_KEY = KEY + "-conflict-backup";
+const API = "/api/planner";
+const SAVE_DELAY_MS = 700;
+
+/**
+ * - `local`: no database configured; this browser only (the original behaviour).
+ * - `saving` / `saved`: synced with the PostgreSQL database.
+ * - `offline`: the server can't be reached; changes stay on this device and are sent later.
+ * - `conflict`: another device saved first; their version was loaded (this device's copy is backed up locally).
+ * - `error`: the server refused the save.
+ */
+export type SyncStatus = "loading" | "local" | "saving" | "saved" | "offline" | "conflict" | "error";
+
+type SyncMeta = { version: number; dirty: boolean };
+
 export function usePlanner() {
   const [state, setState] = useState<PlannerState | null>(null);
+  const [sync, setSync] = useState<SyncStatus>("loading");
 
+  const stateRef = useRef<PlannerState | null>(null);
+  const version = useRef(0); // server version the current state is based on (0 = nothing stored yet)
+  const remote = useRef(false); // a database is configured
+  const dirty = useRef(false); // edits not yet saved to the server
+  const inFlight = useRef(false);
+  const fromServer = useRef<PlannerState | null>(null); // the state object last loaded from the server: don't echo it back
+  const timer = useRef<ReturnType<typeof setTimeout>>();
+  stateRef.current = state;
+
+  const writeMeta = () => {
+    try {
+      localStorage.setItem(SYNC_KEY, JSON.stringify({ version: version.current, dirty: dirty.current } satisfies SyncMeta));
+    } catch { /* storage full or blocked */ }
+  };
+
+  const adopt = (data: PlannerState, v: number) => {
+    version.current = v;
+    dirty.current = false;
+    fromServer.current = data;
+    setState(data);
+    writeMeta();
+  };
+
+  const flush = async (keepalive = false): Promise<void> => {
+    clearTimeout(timer.current);
+    const sent = stateRef.current;
+    if (!remote.current || !dirty.current || inFlight.current || !sent) return;
+    inFlight.current = true;
+    setSync("saving");
+    let retry = false;
+    try {
+      const body = JSON.stringify({ data: sent, version: version.current });
+      const res = await fetch(API, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body,
+        keepalive: keepalive && body.length < 60_000, // browsers cap keepalive bodies at 64 KB
+      });
+      if (res.ok) {
+        version.current = (await res.json()).version;
+        if (stateRef.current === sent) dirty.current = false;
+        retry = dirty.current; // edited again while saving
+        setSync(dirty.current ? "saving" : "saved");
+      } else if (res.status === 409) {
+        const row = await res.json();
+        if (row?.data) {
+          try { localStorage.setItem(CONFLICT_KEY, JSON.stringify(sent)); } catch { /* ignore */ }
+          adopt(row.data as PlannerState, row.version);
+          setSync("conflict");
+        } else {
+          version.current = 0; // the stored row is gone: create it again
+          retry = true;
+        }
+      } else if (res.status === 503) {
+        remote.current = false;
+        setSync("local");
+      } else setSync("error");
+    } catch {
+      setSync("offline");
+    } finally {
+      inFlight.current = false;
+      writeMeta();
+    }
+    if (retry) void flush();
+  };
+
+  const schedule = () => {
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => void flush(), SAVE_DELAY_MS);
+  };
+
+  // Load: the server copy when there is a database, else (or when unreachable) the copy cached in this browser.
   useEffect(() => {
+    let cancelled = false;
+    let cached: PlannerState | null = null;
+    let meta: SyncMeta = { version: 0, dirty: false };
     try {
       const raw = localStorage.getItem(KEY);
-      setState(raw ? (JSON.parse(raw) as PlannerState) : seedState());
-    } catch {
-      setState(seedState());
-    }
+      if (raw) cached = JSON.parse(raw) as PlannerState;
+      const m = localStorage.getItem(SYNC_KEY);
+      if (m) meta = JSON.parse(m) as SyncMeta;
+    } catch { /* fall back to the sample */ }
+
+    const useLocal = (status: SyncStatus) => {
+      setState(cached ?? seedState());
+      setSync(status);
+    };
+
+    (async () => {
+      try {
+        const res = await fetch(API, { cache: "no-store" });
+        if (cancelled) return;
+        if (res.status === 503) return useLocal("local");
+        remote.current = true;
+        if (res.status === 404) {
+          // Empty database: upload what this browser has (or the sample) as the first version.
+          version.current = 0;
+          dirty.current = true;
+          setState(cached ?? seedState());
+          setSync("saving");
+          return;
+        }
+        if (!res.ok) throw new Error(String(res.status));
+        const row = (await res.json()) as { data: PlannerState; version: number };
+        if (cancelled) return;
+        if (cached && meta.dirty && meta.version === row.version) {
+          // Edits made offline on top of the latest server copy: keep them and send them.
+          version.current = row.version;
+          dirty.current = true;
+          setState(cached);
+          setSync("saving");
+        } else {
+          adopt(row.data, row.version);
+          setSync("saved");
+        }
+      } catch {
+        if (cancelled) return;
+        // Server unreachable: work from the cache and try to save later.
+        remote.current = true;
+        version.current = meta.version;
+        dirty.current = meta.dirty;
+        useLocal("offline");
+      }
+    })();
+    return () => { cancelled = true; };
   }, []);
 
+  // Every change: cache it in this browser, and queue a save to the server unless it just came from there.
   useEffect(() => {
-    if (state) localStorage.setItem(KEY, JSON.stringify(state));
+    if (!state) return;
+    try { localStorage.setItem(KEY, JSON.stringify(state)); } catch { /* storage full or blocked */ }
+    if (state === fromServer.current) return;
+    if (remote.current) {
+      dirty.current = true;
+      writeMeta();
+      schedule();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state]);
+
+  // Pick up other devices' changes on return to the tab, retry when back online, and flush before the page goes away.
+  useEffect(() => {
+    const refresh = async () => {
+      if (!remote.current) return;
+      if (dirty.current) return void flush();
+      if (inFlight.current) return;
+      try {
+        const res = await fetch(API, { cache: "no-store" });
+        if (!res.ok) return;
+        const row = (await res.json()) as { data: PlannerState; version: number };
+        if (row.version !== version.current && !dirty.current && !inFlight.current) adopt(row.data, row.version);
+        setSync("saved");
+      } catch {
+        setSync("offline");
+      }
+    };
+    const onVisible = () => { if (document.visibilityState === "visible") void refresh(); };
+    const onHide = () => { if (dirty.current) void flush(true); };
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("online", refresh);
+    window.addEventListener("pagehide", onHide);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("online", refresh);
+      window.removeEventListener("pagehide", onHide);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const update = (fn: (s: PlannerState) => PlannerState) =>
     setState((s) => (s ? fn(structuredClone(s)) : s));
@@ -235,7 +410,7 @@ export function usePlanner() {
 
   const resetToSample = () => setState(seedState());
 
-  return { state, update, exportJson, importJson, resetToSample };
+  return { state, update, exportJson, importJson, resetToSample, sync };
 }
 
 /** Is a medication scheduled on a given date (inside its course, on a scheduled weekday)? */

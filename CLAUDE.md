@@ -11,7 +11,16 @@ npm run build    # production build; also the main type check (strict TS)
 npm run start    # serve the production build
 npm run lint     # next lint: no ESLint config exists yet, so the first run asks you to set one up
 npx tsc --noEmit -p .   # quick type check without building
+npm run db:start  # this repo's local Supabase (Docker); db:stop, db:status, db:reset (re-applies migrations)
 ```
+
+### Local database (Supabase)
+
+- Development uses this repo's own local Supabase stack, configured in [supabase/config.jsonc](supabase/config.jsonc). Its ports are moved to **57320–57329** so it can run next to other local Supabase projects, which use the default 54321 and up.
+  - Postgres: `postgres://postgres:postgres@127.0.0.1:57322/postgres`, set as `DATABASE_URL` in `.env.local` (gitignored).
+  - Studio: http://127.0.0.1:57323.
+- Schema changes go in [supabase/migrations/](supabase/migrations/). Write the file yourself: `supabase migration new` waits for SQL on stdin. Keep `SCHEMA` in [lib/db.ts](lib/db.ts) in step, because it creates the table on databases without migrations (Docker Compose, hosted Postgres).
+- `npm run dev` with the database stopped: the API returns 500 and the app shows "offline", keeping changes in the browser.
 
 ### Docker (production)
 
@@ -21,7 +30,8 @@ docker build -t family-planner . && docker run -p 3000:3000 family-planner
 ```
 
 - The [Dockerfile](Dockerfile) is a three-stage build (deps → build → runner) of Next's `output: "standalone"` server, set in [next.config.js](next.config.js). It runs as a non-root user with a health check.
-- [docker-compose.yml](docker-compose.yml) runs it read-only, with tmpfs for `/tmp` and `.next/cache` and all capabilities dropped. There's no volume, because all data lives in the browser.
+- [docker-compose.yml](docker-compose.yml) runs the app read-only (tmpfs for `/tmp` and `.next/cache`, all capabilities dropped) next to a `postgres:16-alpine` service `db`, whose data is in the `pgdata` volume. Settings come from `.env` (see [.env.example](.env.example)); `APP_PORT` and `POSTGRES_PORT` change the host ports if 3000/5432 are taken.
+- Docker Compose has its own plain Postgres; it doesn't use the Supabase stack.
 - If you add a `public/` folder, uncomment its `COPY` line in the Dockerfile.
 - In Git Bash, prefix `docker run` commands that use `/tmp`-style paths with `MSYS_NO_PATHCONV=1`.
 
@@ -31,7 +41,13 @@ There's no test framework. To check a change, type-check it and look at the page
 
 ## Architecture
 
-A single-page family planner built with Next.js 14 (App Router), React 18, TypeScript (strict) and Tailwind 3. Everything runs in the browser: there is no backend, API route, database or auth.
+A single-page family planner built with Next.js 14 (App Router), React 18, TypeScript (strict) and Tailwind 3. The UI runs entirely in the browser; the only server code is the PostgreSQL sync API. Without `DATABASE_URL` the app is browser-only (localStorage), as it was originally.
+
+### Database
+
+- [lib/db.ts](lib/db.ts) (server only, `pg` driver) keeps one row per planner in table `planners (id, data jsonb, version, created_at, updated_at)`, created automatically on first use with row-level security on and no policies, so only its owner (this app) can reach it; on Supabase that keeps it out of the public REST API. Tested against plain Postgres 16 and local Supabase (Postgres 17). The row id is `PLANNER_ID` (default `default`): one household per deployment until there are accounts.
+- [app/api/planner/route.ts](app/api/planner/route.ts): `GET` → `{ data, version, updatedAt }`, 404 when empty, 503 without a database. `PUT { data, version }` saves only if `version` is still current (0 creates the row), otherwise 409 with the stored copy.
+- [middleware.ts](middleware.ts) adds HTTP Basic Auth to every page and the API when `BASIC_AUTH_USER` and `BASIC_AUTH_PASSWORD` are set. Without them the API is open to anyone who can reach the server.
 
 ### The app shell
 
@@ -45,7 +61,9 @@ A single-page family planner built with Next.js 14 (App Router), React 18, TypeS
 
 [lib/store.ts](lib/store.ts) `usePlanner()` holds one `PlannerState` object, defined in [lib/types.ts](lib/types.ts).
 
-- On mount it loads the state from localStorage key `family-planner-v1`, or falls back to `seedState()`. It writes the whole object back on every change.
+- On mount it fetches `/api/planner`. If the database is empty, it uploads the browser's copy (or `seedState()`); if there's no database (503), it uses localStorage key `family-planner-v1`, or falls back to `seedState()`.
+- Every change is cached in localStorage and `PUT` to the server after 700 ms. `family-planner-v1-sync` records the server version and whether there are unsaved edits, so offline edits are sent later. On a 409 the server copy wins, and the local copy is kept in `family-planner-v1-conflict-backup`. Returning to the tab reloads changes made on other devices.
+- `sync` (a `SyncStatus`) is shown on the Settings page.
 - `state` is `null` until that first load finishes, which avoids SSR/hydration mismatches. Keep any `localStorage` access inside effects or handlers.
 - JSON export/import and `resetToSample()` also live here.
 
@@ -120,4 +138,4 @@ The look is copied from a demo on Muse.
   - Make the field optional and read it with `?? default`, or bump the storage key and add a migration in `usePlanner()`.
   - Add sample values for it to `seedState()` too.
   - Sample dates in `seedState()` are relative to today, so badges like "Refill in 5d" always look right.
-- **Planned next steps** (from the [README](README.md)): NextAuth plus Postgres sync, Vercel Cron reminders, and Capacitor/Expo mobile apps. Keep [lib/types.ts](lib/types.ts) and the logic in [lib/store.ts](lib/store.ts) framework-agnostic so they can be reused there.
+- **Planned next steps** (from the [README](README.md)): NextAuth accounts (Postgres sync is done), Vercel Cron reminders, and Capacitor/Expo mobile apps. Keep [lib/types.ts](lib/types.ts) and the logic in [lib/store.ts](lib/store.ts) framework-agnostic so they can be reused there.

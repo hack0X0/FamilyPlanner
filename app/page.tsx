@@ -24,7 +24,7 @@ const TABS = [
 type TabId = (typeof TABS)[number]["id"] | "settings";
 
 export default function Home() {
-  const { state, update, exportJson, importJson, resetToSample } = usePlanner();
+  const { state, update, exportJson, importJson, resetToSample, sync } = usePlanner();
   const [tab, setTab] = useState<TabId>("today");
 
   // Allow linking straight to a page, e.g. /?tab=medications
@@ -78,7 +78,7 @@ export default function Home() {
           {tab === "workouts" && <Workouts s={state} up={update} />}
           {tab === "notes" && <Notes s={state} up={update} />}
           {tab === "money" && <Money s={state} up={update} />}
-          {tab === "settings" && <Settings onExport={exportJson} onImport={importJson} onReset={resetToSample} />}
+          {tab === "settings" && <Settings onExport={exportJson} onImport={importJson} onReset={resetToSample} sync={sync} />}
         </div>
       </main>
 

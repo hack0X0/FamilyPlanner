@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import type { CalEvent, PlannerState } from "@/lib/types";
 import { uid, todayStr, monthStr, buildAlerts, parseDate, addDays, eventRange, eventOnDate } from "@/lib/store";
+import type { SyncStatus } from "@/lib/store";
 import {
   type Up, card, input, select, btn, ghostBtn, linkBtn, eyebrow, fmtTime, findMember,
   Icon, PageHeader, CardHeader, MemberPill, MemberChip, CheckCircle, IconButton, EditableText, MemberSelect, PlusButton, Badge,
@@ -647,7 +648,17 @@ export function Money({ s, up }: { s: PlannerState; up: Up }) {
 
 /* ---------- Settings ---------- */
 
-export function Settings({ onExport, onImport, onReset }: { onExport: () => void; onImport: (f: File) => void; onReset: () => void }) {
+const SYNC_TEXT: Record<SyncStatus, string> = {
+  loading: "Connecting…",
+  local: "Everything saves on this device automatically. Keep a backup file in case you clear your browser.",
+  saving: "Saving to the family database…",
+  saved: "Saved to the family database, and shared with every device that opens this planner. A copy is also kept on this device.",
+  offline: "Can't reach the server right now. Changes are kept on this device and will be saved when it's back.",
+  conflict: "Another device saved changes first, so their version was loaded. Your previous copy is backed up on this device.",
+  error: "The server couldn't save your last change. It's kept on this device; try again later or export a backup.",
+};
+
+export function Settings({ onExport, onImport, onReset, sync = "local" }: { onExport: () => void; onImport: (f: File) => void; onReset: () => void; sync?: SyncStatus }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const item = "flex items-center gap-3 w-full text-left text-sm px-3 py-3 rounded-xl hover:bg-sand transition-colors";
   return (
@@ -655,11 +666,11 @@ export function Settings({ onExport, onImport, onReset }: { onExport: () => void
       <PageHeader title="Settings" />
       <section className={card}>
         <CardHeader icon="settings" title="Your data" />
-        <p className="text-sm text-dim mb-3">Everything saves on this device automatically. Keep a backup file in case you clear your browser.</p>
+        <p className={`text-sm mb-3 ${sync === "error" || sync === "conflict" ? "text-danger" : "text-dim"}`}>{SYNC_TEXT[sync]}</p>
         <button className={item} onClick={onExport}><Icon name="download" className="w-4 h-4 text-accent" />Export backup (JSON)</button>
         <button className={item} onClick={() => fileRef.current?.click()}><Icon name="upload" className="w-4 h-4 text-accent" />Import backup</button>
         <input ref={fileRef} type="file" accept="application/json" className="hidden" onChange={(e) => e.target.files?.[0] && onImport(e.target.files[0])} />
-        <button className={`${item} text-danger`} onClick={() => { if (confirm("Replace everything with the sample planner? Export a backup first if you want to keep your data.")) onReset(); }}>
+        <button className={`${item} text-danger`} onClick={() => { if (confirm(sync === "local" ? "Replace everything with the sample planner? Export a backup first if you want to keep your data." : "Replace everything with the sample planner, for every device that uses it? Export a backup first if you want to keep your data.")) onReset(); }}>
           <Icon name="refresh" className="w-4 h-4" />Reset to sample data
         </button>
       </section>
