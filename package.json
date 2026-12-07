@@ -13,7 +13,6 @@
     "@types/react-dom": "18.3.0",
     "autoprefixer": "10.4.19",
     "postcss": "8.4.40",
-    "supabase": "^3.5.0",
     "tailwindcss": "3.4.7",
     "typescript": "5.5.4"
   },
@@ -24,11 +23,9 @@
     "dev": "next dev",
     "lint": "next lint",
     "start": "next start",
-    "db:start": "supabase start",
-    "db:stop": "supabase stop",
-    "db:status": "supabase status",
-    "db:reset": "supabase db reset",
-    "db:migrate": "supabase migration up"
+    "db:start": "docker compose up -d --scale family-planner=0",
+    "db:stop": "docker compose stop",
+    "db:status": "docker compose ps"
   },
   "version": "1.0.0"
 }

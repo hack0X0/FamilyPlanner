@@ -1,5 +1,21 @@
-# docker compose up -d --build   →  http://localhost:3000  (set APP_PORT in .env to use another port)
-# Settings come from .env next to this file (copy .env.example). Set POSTGRES_PASSWORD, and BASIC_AUTH_* if others can reach the app.
+# The family planner plus a self-hosted Supabase stack.
+#
+#   cp .env.example .env && sh docker/supabase/utils/generate-keys.sh --update-env   # once: real secrets in .env
+#   docker compose up -d --build
+#
+#   App:                 http://localhost:${APP_PORT:-3000}
+#   Supabase Studio/API: http://localhost:${API_GW_HTTP_PORT:-8000}  (Studio asks for DASHBOARD_USERNAME / DASHBOARD_PASSWORD)
+#   Postgres (pooler):   localhost:${POSTGRES_PORT}, user postgres.${POOLER_TENANT_ID}
+#
+# The Supabase services come unchanged from Supabase's official self-hosting setup, vendored in docker/supabase
+# (see docker/supabase/UPSTREAM for the commit). Every variable, for both files, lives in the root .env.
+name: family-planner
+
+include:
+  - path: docker/supabase/docker-compose.yml
+    project_directory: docker/supabase
+    env_file: .env
+
 services:
   family-planner:
     build: .
@@ -10,14 +26,15 @@ services:
     restart: unless-stopped
     environment:
       NODE_ENV: production
-      DATABASE_URL: postgres://${POSTGRES_USER:-planner}:${POSTGRES_PASSWORD:-planner}@db:5432/${POSTGRES_DB:-planner}
+      # Straight to Supabase's Postgres on the compose network (not through the pooler).
+      DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD}@${POSTGRES_HOST:-db}:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-postgres}
       PLANNER_ID: ${PLANNER_ID:-default}
       BASIC_AUTH_USER: ${BASIC_AUTH_USER:-}
       BASIC_AUTH_PASSWORD: ${BASIC_AUTH_PASSWORD:-}
     depends_on:
       db:
         condition: service_healthy
-    # The app container holds no data (it lives in the db volume), so it stays read-only.
+    # The app container holds no data (it lives in Supabase's Postgres), so it stays read-only.
     read_only: true
     tmpfs:
       - /tmp
@@ -26,27 +43,3 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
-
-  db:
-    image: postgres:16-alpine
-    container_name: family-planner-db
-    restart: unless-stopped
-    environment:
-      POSTGRES_USER: ${POSTGRES_USER:-planner}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-planner}
-      POSTGRES_DB: ${POSTGRES_DB:-planner}
-    volumes:
-      - pgdata:/var/lib/postgresql/data
-    # Published on localhost only, so `npm run dev` on this machine can use it. Remove to keep it inside Docker.
-    ports:
-      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-    security_opt:
-      - no-new-privileges:true
-
-volumes:
-  pgdata:

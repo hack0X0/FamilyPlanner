@@ -17,3 +17,5 @@ tsconfig.tsbuildinfo
 README.md
 CLAUDE.md
 .claude
+# Self-hosted Supabase files and data (not part of the app image)
+docker

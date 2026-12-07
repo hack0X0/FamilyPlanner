@@ -17,7 +17,11 @@ CREATE TABLE IF NOT EXISTS planners (
 );
 -- With no policies, row-level security blocks every role except the table owner (this app).
 -- On Supabase that keeps the table out of reach of the anon/authenticated REST API.
-ALTER TABLE planners ENABLE ROW LEVEL SECURITY;`;
+ALTER TABLE planners ENABLE ROW LEVEL SECURITY;
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN REVOKE ALL ON planners FROM anon; END IF;
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN REVOKE ALL ON planners FROM authenticated; END IF;
+END $$;`;
 
 /** Which planner row this server reads and writes. One household per deployment until accounts exist. */
 export const PLANNER_ID = process.env.PLANNER_ID || "default";

@@ -43,13 +43,17 @@ JSONB row and shared by every device that opens the app. Each browser keeps a
 cached copy, so it still works offline and catches up later. Without a database
 it falls back to the original mode: localStorage only, no backend.
 
-```bash
-cp .env.example .env          # set POSTGRES_PASSWORD (and BASIC_AUTH_* if others can reach it)
-docker compose up -d --build  # app + Postgres → http://localhost:3000
+The database is a self-hosted Supabase stack, started with the app by
+`docker-compose.yml` (Supabase's official setup, vendored in `docker/supabase/`).
 
-# or develop locally against this repo's Supabase stack (Docker):
-npm run db:start              # Postgres on 127.0.0.1:57322, Studio on http://127.0.0.1:57323
-# .env.local: DATABASE_URL=postgres://postgres:postgres@127.0.0.1:57322/postgres
+```bash
+cp .env.example .env
+sh docker/supabase/utils/generate-keys.sh --update-env   # real secrets and passwords
+docker compose up -d --build   # app → http://localhost:3000, Supabase Studio → http://localhost:8000
+
+# or develop locally against it:
+npm run db:start               # Supabase only
+# .env.local: DATABASE_URL=postgres://postgres.<POOLER_TENANT_ID>:<POSTGRES_PASSWORD>@127.0.0.1:5432/postgres
 npm run dev
 ```
 

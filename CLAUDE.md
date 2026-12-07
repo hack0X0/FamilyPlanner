@@ -11,27 +11,34 @@ npm run build    # production build; also the main type check (strict TS)
 npm run start    # serve the production build
 npm run lint     # next lint: no ESLint config exists yet, so the first run asks you to set one up
 npx tsc --noEmit -p .   # quick type check without building
-npm run db:start  # this repo's local Supabase (Docker); db:stop, db:status, db:reset (re-applies migrations)
+npm run db:start  # start self-hosted Supabase without the app container; db:stop, db:status
 ```
 
-### Local database (Supabase)
-
-- Development uses this repo's own local Supabase stack, configured in [supabase/config.jsonc](supabase/config.jsonc). Its ports are moved to **57320–57329** so it can run next to other local Supabase projects, which use the default 54321 and up.
-  - Postgres: `postgres://postgres:postgres@127.0.0.1:57322/postgres`, set as `DATABASE_URL` in `.env.local` (gitignored).
-  - Studio: http://127.0.0.1:57323.
-- Schema changes go in [supabase/migrations/](supabase/migrations/). Write the file yourself: `supabase migration new` waits for SQL on stdin. Keep `SCHEMA` in [lib/db.ts](lib/db.ts) in step, because it creates the table on databases without migrations (Docker Compose, hosted Postgres).
-- `npm run dev` with the database stopped: the API returns 500 and the app shows "offline", keeping changes in the browser.
-
-### Docker (production)
+### Docker: app + self-hosted Supabase
 
 ```bash
-docker compose up -d --build   # build and run at http://localhost:3000
-docker build -t family-planner . && docker run -p 3000:3000 family-planner
+cp .env.example .env && sh docker/supabase/utils/generate-keys.sh --update-env   # once: real secrets
+docker compose up -d --build   # app + Supabase
 ```
 
-- The [Dockerfile](Dockerfile) is a three-stage build (deps → build → runner) of Next's `output: "standalone"` server, set in [next.config.js](next.config.js). It runs as a non-root user with a health check.
-- [docker-compose.yml](docker-compose.yml) runs the app read-only (tmpfs for `/tmp` and `.next/cache`, all capabilities dropped) next to a `postgres:16-alpine` service `db`, whose data is in the `pgdata` volume. Settings come from `.env` (see [.env.example](.env.example)); `APP_PORT` and `POSTGRES_PORT` change the host ports if 3000/5432 are taken.
-- Docker Compose has its own plain Postgres; it doesn't use the Supabase stack.
+- [docker-compose.yml](docker-compose.yml) runs the app and `include`s Supabase's official self-hosting stack, vendored unchanged in [docker/supabase/](docker/supabase/); [docker/supabase/UPSTREAM](docker/supabase/UPSTREAM) records the upstream commit.
+  - Supabase services: `db`, `supavisor` (pooler), `api-gw` (Envoy), `auth`, `rest`, `realtime`, `storage`, `imgproxy`, `meta`, `studio`, `functions`.
+  - To update Supabase, re-copy those files from `supabase/supabase/docker` rather than editing them here.
+- **Settings:** every variable, for the app and for Supabase, lives in the root `.env` (template: [.env.example](.env.example)).
+- **Ports:**
+  - `APP_PORT`: the app, default 3000.
+  - `API_GW_HTTP_PORT`: Studio and the Supabase API, default 8000. Studio logs in with `DASHBOARD_USERNAME` / `DASHBOARD_PASSWORD`.
+  - `POSTGRES_PORT`: the pooler on the host, default 5432. Changing it also changes the port `db` listens on inside the network.
+  - On this machine 3000, 8000 and 5432 are taken, so `.env` uses 3010, 8010 and 5434.
+- **Connections:**
+  - The app container connects straight to `db` as `postgres`.
+  - `npm run dev` uses `.env.local` (gitignored) to go through the pooler: `postgres://postgres.<POOLER_TENANT_ID>:<POSTGRES_PASSWORD>@127.0.0.1:<POSTGRES_PORT>/postgres`.
+  - With the database stopped, the API returns 500 and the app shows "offline", keeping changes in the browser.
+- **Data** is in `docker/supabase/volumes/db/data` (gitignored), plus the `db-config` volume. `docker compose down` keeps it. To start over, delete that folder.
+- **The app container:**
+  - It runs read-only (tmpfs for `/tmp` and `.next/cache`, all capabilities dropped).
+  - The [Dockerfile](Dockerfile) is a three-stage build (deps → build → runner) of Next's `output: "standalone"` server, set in [next.config.js](next.config.js). It runs as a non-root user with a health check.
+  - `docker/` is excluded from its build context and from `tsconfig.json`, because Supabase's edge functions are Deno code.
 - If you add a `public/` folder, uncomment its `COPY` line in the Dockerfile.
 - In Git Bash, prefix `docker run` commands that use `/tmp`-style paths with `MSYS_NO_PATHCONV=1`.
 
@@ -45,7 +52,7 @@ A single-page family planner built with Next.js 14 (App Router), React 18, TypeS
 
 ### Database
 
-- [lib/db.ts](lib/db.ts) (server only, `pg` driver) keeps one row per planner in table `planners (id, data jsonb, version, created_at, updated_at)`, created automatically on first use with row-level security on and no policies, so only its owner (this app) can reach it; on Supabase that keeps it out of the public REST API. Tested against plain Postgres 16 and local Supabase (Postgres 17). The row id is `PLANNER_ID` (default `default`): one household per deployment until there are accounts.
+- [lib/db.ts](lib/db.ts) (server only, `pg` driver) keeps one row per planner in table `planners (id, data jsonb, version, created_at, updated_at)`, created automatically on first use with row-level security on and no policies, so only its owner (this app) can reach it; on Supabase that keeps it out of the public REST API. It also revokes access from Supabase's `anon` and `authenticated` roles when they exist. Tested on self-hosted Supabase, Supabase CLI and plain Postgres 16. There are no migration files: change `SCHEMA` in `lib/db.ts` (keep it idempotent). The row id is `PLANNER_ID` (default `default`): one household per deployment until there are accounts.
 - [app/api/planner/route.ts](app/api/planner/route.ts): `GET` → `{ data, version, updatedAt }`, 404 when empty, 503 without a database. `PUT { data, version }` saves only if `version` is still current (0 creates the row), otherwise 409 with the stored copy.
 - [middleware.ts](middleware.ts) adds HTTP Basic Auth to every page and the API when `BASIC_AUTH_USER` and `BASIC_AUTH_PASSWORD` are set. Without them the API is open to anyone who can reach the server.
 
