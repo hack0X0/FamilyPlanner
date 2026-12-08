@@ -22,10 +22,7 @@
     "build": "next build",
     "dev": "next dev",
     "lint": "next lint",
-    "start": "next start",
-    "db:start": "docker compose up -d --scale family-planner=0",
-    "db:stop": "docker compose stop",
-    "db:status": "docker compose ps"
+    "start": "next start"
   },
   "version": "1.0.0"
 }

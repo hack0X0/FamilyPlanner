@@ -1,20 +1,8 @@
-# The family planner plus a self-hosted Supabase stack.
+# The family planner. Its data lives in an existing Postgres/Supabase, set in .env.
 #
-#   cp .env.example .env && sh docker/supabase/utils/generate-keys.sh --update-env   # once: real secrets in .env
-#   docker compose up -d --build
-#
-#   App:                 http://localhost:${APP_PORT:-3000}
-#   Supabase Studio/API: http://localhost:${API_GW_HTTP_PORT:-8000}  (Studio asks for DASHBOARD_USERNAME / DASHBOARD_PASSWORD)
-#   Postgres (pooler):   localhost:${POSTGRES_PORT}, user postgres.${POOLER_TENANT_ID}
-#
-# The Supabase services come unchanged from Supabase's official self-hosting setup, vendored in docker/supabase
-# (see docker/supabase/UPSTREAM for the commit). Every variable, for both files, lives in the root .env.
+#   cp .env.example .env    # then fill in the DB_* values
+#   docker compose up -d --build     →  http://localhost:${APP_PORT:-3000}
 name: family-planner
-
-include:
-  - path: docker/supabase/docker-compose.yml
-    project_directory: docker/supabase
-    env_file: .env
 
 services:
   family-planner:
@@ -26,15 +14,16 @@ services:
     restart: unless-stopped
     environment:
       NODE_ENV: production
-      # Straight to Supabase's Postgres on the compose network (not through the pooler).
-      DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD}@${POSTGRES_HOST:-db}:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-postgres}
+      # Same database as .env's DATABASE_URL, but reached from inside the container: 127.0.0.1 there is the
+      # container itself, so a database on this machine is host.docker.internal instead.
+      DATABASE_URL: postgres://${DB_USER}:${DB_PASSWORD}@${DB_HOST_DOCKER:-host.docker.internal}:${DB_PORT:-5432}/${DB_NAME:-postgres}
+      DATABASE_SSL: ${DATABASE_SSL:-false}
       PLANNER_ID: ${PLANNER_ID:-default}
       BASIC_AUTH_USER: ${BASIC_AUTH_USER:-}
       BASIC_AUTH_PASSWORD: ${BASIC_AUTH_PASSWORD:-}
-    depends_on:
-      db:
-        condition: service_healthy
-    # The app container holds no data (it lives in Supabase's Postgres), so it stays read-only.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    # The container holds no data (it lives in Postgres), so it stays read-only.
     read_only: true
     tmpfs:
       - /tmp

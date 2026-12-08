@@ -11,34 +11,28 @@ npm run build    # production build; also the main type check (strict TS)
 npm run start    # serve the production build
 npm run lint     # next lint: no ESLint config exists yet, so the first run asks you to set one up
 npx tsc --noEmit -p .   # quick type check without building
-npm run db:start  # start self-hosted Supabase without the app container; db:stop, db:status
 ```
 
-### Docker: app + self-hosted Supabase
+### Database and Docker
+
+The app uses an **existing** Postgres, such as a self-hosted Supabase; this repo doesn't run one.
 
 ```bash
-cp .env.example .env && sh docker/supabase/utils/generate-keys.sh --update-env   # once: real secrets
-docker compose up -d --build   # app + Supabase
+cp .env.example .env           # once: fill in DB_USER / DB_PASSWORD (and DB_HOST / DB_PORT if not local)
+npm run dev                    # uses DATABASE_URL from .env
+docker compose up -d --build   # the app only, at http://localhost:${APP_PORT:-3000}
 ```
 
-- [docker-compose.yml](docker-compose.yml) runs the app and `include`s Supabase's official self-hosting stack, vendored unchanged in [docker/supabase/](docker/supabase/); [docker/supabase/UPSTREAM](docker/supabase/UPSTREAM) records the upstream commit.
-  - Supabase services: `db`, `supavisor` (pooler), `api-gw` (Envoy), `auth`, `rest`, `realtime`, `storage`, `imgproxy`, `meta`, `studio`, `functions`.
-  - To update Supabase, re-copy those files from `supabase/supabase/docker` rather than editing them here.
-- **Settings:** every variable, for the app and for Supabase, lives in the root `.env` (template: [.env.example](.env.example)).
-- **Ports:**
-  - `APP_PORT`: the app, default 3000.
-  - `API_GW_HTTP_PORT`: Studio and the Supabase API, default 8000. Studio logs in with `DASHBOARD_USERNAME` / `DASHBOARD_PASSWORD`.
-  - `POSTGRES_PORT`: the pooler on the host, default 5432. Changing it also changes the port `db` listens on inside the network.
-  - On this machine 3000, 8000 and 5432 are taken, so `.env` uses 3010, 8010 and 5434.
+- **Settings:** everything is in `.env` (template: [.env.example](.env.example)). `DATABASE_URL` is built from the `DB_*` values; Next expands `${VAR}` in `.env`. Comment out `DATABASE_URL` to run `npm run dev` browser-only.
 - **Connections:**
-  - The app container connects straight to `db` as `postgres`.
-  - `npm run dev` uses `.env.local` (gitignored) to go through the pooler: `postgres://postgres.<POOLER_TENANT_ID>:<POSTGRES_PASSWORD>@127.0.0.1:<POSTGRES_PORT>/postgres`.
-  - With the database stopped, the API returns 500 and the app shows "offline", keeping changes in the browser.
-- **Data** is in `docker/supabase/volumes/db/data` (gitignored), plus the `db-config` volume. `docker compose down` keeps it. To start over, delete that folder.
+  - `npm run dev` connects to `DB_HOST` (default `127.0.0.1`).
+  - [docker-compose.yml](docker-compose.yml) builds its own `DATABASE_URL` from the same `DB_*` values, but with host `DB_HOST_DOCKER` (default `host.docker.internal`, mapped to the host), because `127.0.0.1` inside the container is the container itself.
+  - Through a Supabase pooler (Supavisor) the user is `<role>.<POOLER_TENANT_ID>`.
+  - With the database unreachable, the API returns 500 and the app shows "offline", keeping changes in the browser.
+- **On this machine** the database is coincollet's self-hosted Supabase (`/home/greenlawn/coincollet`, pooler on port 5432, Studio at http://localhost:8001). The app logs in as role `familyplanner`, which owns schema `familyplanner` and has `search_path = familyplanner`, so its tables live there, apart from coincollet's.
 - **The app container:**
   - It runs read-only (tmpfs for `/tmp` and `.next/cache`, all capabilities dropped).
   - The [Dockerfile](Dockerfile) is a three-stage build (deps → build → runner) of Next's `output: "standalone"` server, set in [next.config.js](next.config.js). It runs as a non-root user with a health check.
-  - `docker/` is excluded from its build context and from `tsconfig.json`, because Supabase's edge functions are Deno code.
 - If you add a `public/` folder, uncomment its `COPY` line in the Dockerfile.
 - In Git Bash, prefix `docker run` commands that use `/tmp`-style paths with `MSYS_NO_PATHCONV=1`.
 
@@ -52,7 +46,12 @@ A single-page family planner built with Next.js 14 (App Router), React 18, TypeS
 
 ### Database
 
-- [lib/db.ts](lib/db.ts) (server only, `pg` driver) keeps one row per planner in table `planners (id, data jsonb, version, created_at, updated_at)`, created automatically on first use with row-level security on and no policies, so only its owner (this app) can reach it; on Supabase that keeps it out of the public REST API. It also revokes access from Supabase's `anon` and `authenticated` roles when they exist. Tested on self-hosted Supabase, Supabase CLI and plain Postgres 16. There are no migration files: change `SCHEMA` in `lib/db.ts` (keep it idempotent). The row id is `PLANNER_ID` (default `default`): one household per deployment until there are accounts.
+- [lib/db.ts](lib/db.ts) (server only, `pg` driver) stores the planner in tables created automatically on first use, in the login's default schema:
+  - `planners (id, version, settings jsonb, created_at, updated_at)`: one row per planner. `settings` holds every non-list field of `PlannerState` (income, water, quotes…).
+  - `planner_<section> (planner_id, position, id, data jsonb)`: one table per list in `PlannerState` (`planner_members`, `planner_events`, `planner_vehicles`…), one row per item. The mapping is `SECTIONS` in `lib/db.ts`; **a new list field in `PlannerState` needs an entry there**, or it ends up in `settings`.
+  - The client still saves the whole planner at once. `savePlanner()` checks the version, then replaces every section's rows, all in one transaction; `loadPlanner()` reads in one snapshot.
+  - Every table has row-level security on and no policies, so only its owner (this app) can reach it; on Supabase that keeps it out of the public REST API. Access from Supabase's `anon` and `authenticated` roles is revoked when they exist.
+  - There are no migration files: change `SCHEMA` in `lib/db.ts` (keep it idempotent). The planner id is `PLANNER_ID` (default `default`): one household per deployment until there are accounts.
 - [app/api/planner/route.ts](app/api/planner/route.ts): `GET` → `{ data, version, updatedAt }`, 404 when empty, 503 without a database. `PUT { data, version }` saves only if `version` is still current (0 creates the row), otherwise 409 with the stored copy.
 - [middleware.ts](middleware.ts) adds HTTP Basic Auth to every page and the API when `BASIC_AUTH_USER` and `BASIC_AUTH_PASSWORD` are set. Without them the API is open to anyone who can reach the server.
 
@@ -69,7 +68,7 @@ A single-page family planner built with Next.js 14 (App Router), React 18, TypeS
 [lib/store.ts](lib/store.ts) `usePlanner()` holds one `PlannerState` object, defined in [lib/types.ts](lib/types.ts).
 
 - On mount it fetches `/api/planner`. If the database is empty, it uploads the browser's copy (or `seedState()`); if there's no database (503), it uses localStorage key `family-planner-v1`, or falls back to `seedState()`.
-- Every change is cached in localStorage and `PUT` to the server after 700 ms. `family-planner-v1-sync` records the server version and whether there are unsaved edits, so offline edits are sent later. On a 409 the server copy wins, and the local copy is kept in `family-planner-v1-conflict-backup`. Returning to the tab reloads changes made on other devices.
+- Every change is cached in localStorage and `PUT` to the server after 700 ms. `family-planner-v1-sync` records the server version and whether there are unsaved edits, so offline edits are sent later. On a 409 the server copy wins, and the local copy is kept in `family-planner-v1-conflict-backup`. The exception is Reset and Import (`replacing`): they are deliberate, so they save again over the newer server copy. Returning to the tab reloads changes made on other devices.
 - `sync` (a `SyncStatus`) is shown on the Settings page.
 - `state` is `null` until that first load finishes, which avoids SSR/hydration mismatches. Keep any `localStorage` access inside effects or handlers.
 - JSON export/import and `resetToSample()` also live here.

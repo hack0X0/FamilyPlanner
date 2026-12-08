@@ -38,26 +38,21 @@ npm run dev
 
 ## Data
 
-With PostgreSQL configured (`DATABASE_URL`), the whole planner is stored as one
-JSONB row and shared by every device that opens the app. Each browser keeps a
-cached copy, so it still works offline and catches up later. Without a database
-it falls back to the original mode: localStorage only, no backend.
+With PostgreSQL configured, the planner is stored in the database and shared by
+every device that opens the app: one table per section (`planner_members`,
+`planner_events`, `planner_vehicles`…, one row per item) plus a `planners` table
+for the version and settings. Each browser keeps a cached copy, so it still works
+offline and catches up later. Without a database it falls back to the original
+mode: localStorage only, no backend.
 
-The database is a self-hosted Supabase stack, started with the app by
-`docker-compose.yml` (Supabase's official setup, vendored in `docker/supabase/`).
+Point it at an existing Postgres, such as a self-hosted Supabase:
 
 ```bash
-cp .env.example .env
-sh docker/supabase/utils/generate-keys.sh --update-env   # real secrets and passwords
-docker compose up -d --build   # app → http://localhost:3000, Supabase Studio → http://localhost:8000
-
-# or develop locally against it:
-npm run db:start               # Supabase only
-# .env.local: DATABASE_URL=postgres://postgres.<POOLER_TENANT_ID>:<POSTGRES_PASSWORD>@127.0.0.1:5432/postgres
-npm run dev
+cp .env.example .env           # fill in DB_USER / DB_PASSWORD (and DB_HOST / DB_PORT)
+npm run dev                    # or: docker compose up -d --build
 ```
 
-The table is created on first use. On first connection, the browser's existing
+The tables are created on first use. On first connection, the browser's existing
 data is uploaded, so nothing is lost when switching over. There are no user
 accounts yet: set `BASIC_AUTH_USER` / `BASIC_AUTH_PASSWORD` to put a password on
 the app and API. Settings in the sidebar still export/import a JSON backup.
@@ -65,7 +60,7 @@ the app and API. Settings in the sidebar still export/import a JSON backup.
 ## Where to take it next
 
 1. **Accounts:** Postgres sync is in place (`lib/db.ts`, `app/api/planner`). Add
-   NextAuth so each family member signs in, and key `planners.id` by household
+   NextAuth so each family member signs in, and key `planners.id` (and each section's `planner_id`) by household
    instead of `PLANNER_ID`.
 2. **Reminders:** a cron job (Vercel Cron) hitting an API route to send dose /
    refill / renewal notifications by email or push.

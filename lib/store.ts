@@ -224,6 +224,7 @@ export function usePlanner() {
   const dirty = useRef(false); // edits not yet saved to the server
   const inFlight = useRef(false);
   const fromServer = useRef<PlannerState | null>(null); // the state object last loaded from the server: don't echo it back
+  const replacing = useRef(false); // a reset or import is waiting to be saved: it wins over whatever the server has
   const timer = useRef<ReturnType<typeof setTimeout>>();
   stateRef.current = state;
 
@@ -259,11 +260,16 @@ export function usePlanner() {
       if (res.ok) {
         version.current = (await res.json()).version;
         if (stateRef.current === sent) dirty.current = false;
+        replacing.current = false;
         retry = dirty.current; // edited again while saving
         setSync(dirty.current ? "saving" : "saved");
       } else if (res.status === 409) {
         const row = await res.json();
-        if (row?.data) {
+        if (row?.data && replacing.current) {
+          // A deliberate reset/import: overwrite the newer server copy instead of giving way to it.
+          version.current = row.version;
+          retry = true;
+        } else if (row?.data) {
           try { localStorage.setItem(CONFLICT_KEY, JSON.stringify(sent)); } catch { /* ignore */ }
           adopt(row.data as PlannerState, row.version);
           setSync("conflict");
@@ -401,14 +407,19 @@ export function usePlanner() {
   const importJson = (file: File) => {
     file.text().then((txt) => {
       try {
-        setState(JSON.parse(txt) as PlannerState);
+        const data = JSON.parse(txt) as PlannerState;
+        replacing.current = true;
+        setState(data);
       } catch {
         alert("That file could not be read as a planner backup.");
       }
     });
   };
 
-  const resetToSample = () => setState(seedState());
+  const resetToSample = () => {
+    replacing.current = true;
+    setState(seedState());
+  };
 
   return { state, update, exportJson, importJson, resetToSample, sync };
 }
