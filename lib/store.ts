@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import type { CalEvent, DoseLog, FamilyMember, Medication, PlannerState, Vehicle } from "./types";
+import type { CalEvent, DoseLog, FamilyMember, Medication, PlannerState, Task, Vehicle } from "./types";
 
 export const uid = () =>
   Math.random().toString(36).slice(2, 9) + Date.now().toString(36);
@@ -476,4 +476,12 @@ export function buildAlerts(s: PlannerState) {
     if (diff <= 14) out.push({ kind: "Birthday", text: `${m.name.split(" ")[0]}'s birthday ${diff === 0 ? "is today" : `in ${diff} day${diff === 1 ? "" : "s"}`}` });
   });
   return out;
+}
+
+/** Tasks to show on a day: those dated that day, plus (on today) overdue
+ *  tasks that are still open or were ticked off today. */
+export function tasksDueOn(s: PlannerState, date: string): Task[] {
+  const today = todayStr();
+  return s.tasks.filter((x) =>
+    x.date === date || (date === today && x.date < date && (!x.done || x.doneOn === date)));
 }
