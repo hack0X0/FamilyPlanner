@@ -2,11 +2,11 @@
 
 import { useRef, useState } from "react";
 import type { CalEvent, PlannerState } from "@/lib/types";
-import { uid, todayStr, monthStr, buildAlerts, parseDate, addDays, eventRange, eventOnDate } from "@/lib/store";
+import { uid, todayStr, monthStr, buildAlerts, tasksDueOn, daysUntil, fmtDate, parseDate, addDays, eventRange, eventOnDate } from "@/lib/store";
 import type { SyncStatus } from "@/lib/store";
 import {
   type Up, card, input, select, btn, ghostBtn, linkBtn, eyebrow, fmtTime, findMember,
-  Icon, PageHeader, CardHeader, MemberPill, MemberChip, CheckCircle, IconButton, EditableText, MemberSelect, PlusButton, Badge,
+  Icon, PageHeader, CardHeader, MemberPill, MemberChip, CheckCircle, IconButton, EditableText, MemberSelect, PlusButton, Badge, DueBadge,
 } from "@/components/ui";
 import { DoseList, dosesOn } from "@/components/doses";
 
@@ -215,7 +215,7 @@ export function EventList({ s, up, date, defaultTime = "09:00", initialEditId }:
 export function TaskList({ s, up, date, memberPicker, placeholder = "Add a task…", empty = "No tasks." }: { s: PlannerState; up: Up; date: string; memberPicker?: boolean; placeholder?: string; empty?: string }) {
   const [editId, setEditId] = useState<string | null>(null);
   const [task, setTask] = useState({ title: "", memberId: "" });
-  const tasks = s.tasks.filter((x) => x.date === date);
+  const tasks = tasksDueOn(s, date);
   const add = () => {
     if (!task.title.trim()) return;
     up((p) => { p.tasks.push({ id: uid(), title: task.title.trim(), date, memberId: task.memberId || undefined, done: false }); return p; });
@@ -230,11 +230,21 @@ export function TaskList({ s, up, date, memberPicker, placeholder = "Add a task�
           const who = findMember(s, x.memberId)?.name;
           return (
             <div key={x.id} className="flex items-center gap-3 py-2">
-              <CheckCircle checked={x.done} label={`Mark "${x.title}" done`} onClick={() => up((p) => { const y = p.tasks.find((z) => z.id === x.id)!; y.done = !y.done; return p; })} />
+              <CheckCircle checked={x.done} label={`Mark "${x.title}" done`} onClick={() => up((p) => { const y = p.tasks.find((z) => z.id === x.id)!; y.done = !y.done; y.doneOn = y.done ? todayStr() : undefined; return p; })} />
               <div className="flex-1 min-w-0">
                 <EditableText value={x.title} editing={editing} className={`text-sm ${x.done ? "line-through text-dim" : "text-ink"}`}
                   onDone={(v) => { if (v !== null && v.trim()) up((p) => { p.tasks.find((z) => z.id === x.id)!.title = v.trim(); return p; }); setEditId(null); }} />
-                {who && !editing && <p className="text-xs text-dim truncate">{who}</p>}
+                {!editing && (who || x.date < date || (x.done && x.doneOn)) && (
+                  <div className="flex items-center gap-2 mt-0.5">
+                    {x.date < date && !x.done && <DueBadge verb="Due" days={daysUntil(x.date)} />}
+                    {x.done && (x.date < date || x.doneOn) && (
+                      <span className="text-xs text-dim">
+                        {x.date < date && `Added ${fmtDate(x.date)}`}{x.date < date && x.doneOn && " · "}{x.doneOn && `Closed ${fmtDate(x.doneOn)}`}
+                      </span>
+                    )}
+                    {who && <p className="text-xs text-dim truncate">{who}</p>}
+                  </div>
+                )}
               </div>
               <IconButton icon="pencil" label="Edit task" active={editing} onClick={() => setEditId(editing ? null : x.id)} />
               <IconButton icon="trash" label="Delete task" onClick={() => up((p) => { p.tasks = p.tasks.filter((z) => z.id !== x.id); return p; })} />
@@ -275,7 +285,7 @@ export function Dashboard({ s, up, go }: { s: PlannerState; up: Up; go: (tab: "c
   const [editHabit, setEditHabit] = useState<string | null>(null);
   const [writingQuote, setWritingQuote] = useState(false);
 
-  const dayTasks = s.tasks.filter((x) => x.date === t);
+  const dayTasks = tasksDueOn(s, t);
   const doses = dosesOn(s, t);
   const taken = doses.filter((d) => d.log?.status === "taken").length;
   const total = dayTasks.length + s.habits.length + doses.length;

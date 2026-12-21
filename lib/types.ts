@@ -73,6 +73,7 @@ export interface Task {
   date: string; // YYYY-MM-DD
   memberId?: ID;
   done: boolean;
+  doneOn?: string; // YYYY-MM-DD the task was ticked off (so an overdue task stays on that day's list)
 }
 
 export interface Habit {

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { CalEvent, FamilyMember, PlannerState, Task } from "@/lib/types";
-import { todayStr, parseDate, addDays, eventRange, eventOnDate, eventMinutesOn, fmtDate } from "@/lib/store";
+import { todayStr, tasksDueOn, parseDate, addDays, eventRange, eventOnDate, eventMinutesOn, fmtDate } from "@/lib/store";
 import { eventsToIcs, icsToEvents, importSpan, type IcsImport } from "@/lib/ics";
 import { type Up, card, eyebrow, pillBtn, btn, ghostBtn, fmtTime, findMember, firstName, Icon, IconButton, Avatar, MemberSelect, CheckCircle } from "@/components/ui";
 import { DoseList, dosesOn } from "@/components/doses";
@@ -159,7 +159,7 @@ export function Calendar({ s, up }: { s: PlannerState; up: Up }) {
       {/* People: colour key, today's tasks, and show/hide */}
       <div className="flex flex-wrap gap-2 mb-5">
         {s.members.map((m) => {
-          const mine = s.tasks.filter((x) => x.date === t && x.memberId === m.id);
+          const mine = tasksDueOn(s, t).filter((x) => x.memberId === m.id);
           const done = mine.filter((x) => x.done).length;
           const on = shown(m.id);
           return (
