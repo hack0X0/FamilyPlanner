@@ -104,7 +104,7 @@ Every section component takes `{ s, up }`.
 - [components/doses.tsx](components/doses.tsx) has `dosesOn()` and `DoseList`. These are shared by Today, Medications and Calendar, and include the taken/skip toggles that adjust `quantityLeft`.
 - [components/sections.tsx](components/sections.tsx):
   - Today (`Dashboard`), plus `EventList` and `TaskList`, which Today and the calendar share;
-  - Groceries, SelfCare, Workouts, Notes, Money and Settings.
+  - Groceries, SelfCare (routines plus `WeightTracker`: per-member weigh-ins in `s.weights`, unit in `s.weightUnit`, switching lb/kg converts stored values), Workouts, Notes, Money and Settings.
 - [components/calendar.tsx](components/calendar.tsx) is the calendar:
   - Day, Week and Month views (`?view=day|week|month`). Day and week are an hourly grid; overlapping events sit side by side.
   - Events are coloured by the assigned member's `color`; the person chips show or hide each person's events.
