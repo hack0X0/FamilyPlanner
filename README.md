@@ -58,6 +58,10 @@ in with Supabase Auth: set `SUPABASE_URL`, `SUPABASE_ANON_KEY` and
 `ALLOWED_EMAILS` (who may open this planner). Without them, the app is open to
 anyone who can reach it. Settings in the sidebar still export/import a JSON backup.
 
+## API
+
+The endpoints, sign-in and data format are described in [docs/API.md](docs/API.md).
+
 ## Where to take it next
 
 1. **Households:** Postgres sync (`lib/db.ts`, `app/api/planner`) and sign-in

@@ -1,5 +1,6 @@
 import "server-only";
 import { Pool, type PoolClient } from "pg";
+import type { Json, ListKey } from "./schema";
 
 /**
  * PostgreSQL access (server only), for any Postgres such as an existing Supabase.
@@ -10,7 +11,8 @@ import { Pool, type PoolClient } from "pg";
  * - `planner_<section>`: one table per list in PlannerState (members, events, vehicles…), one row per item,
  *   with the item itself as JSONB and its position in the list.
  *
- * The browser still saves the whole planner at once; a save replaces every section in one transaction.
+ * The browser saves the whole planner at once; a save replaces every section in one transaction. The section endpoints
+ * change one item. Both bump the version, so browsers notice.
  * Without DATABASE_URL the app runs browser-only and the API answers 503.
  */
 
@@ -33,17 +35,20 @@ const SECTIONS = {
   vehicles: "planner_vehicles",
   serviceRecords: "planner_service_records",
   weights: "planner_weights",
-} as const;
+} as const satisfies Record<ListKey, string>;
 
 const SECTION_ENTRIES = Object.entries(SECTIONS) as [keyof typeof SECTIONS, string][];
 
 // With no policies, row-level security blocks every role except the table owner (this app).
 // On Supabase that keeps the tables out of reach of the anon/authenticated REST API.
+// Skips tables already done: ALTER TABLE locks them, which can deadlock with another copy of the app on this database.
 const lockDown = (t: string) => `
-ALTER TABLE ${t} ENABLE ROW LEVEL SECURITY;
 DO $$ BEGIN
-  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN REVOKE ALL ON ${t} FROM anon; END IF;
-  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN REVOKE ALL ON ${t} FROM authenticated; END IF;
+  IF NOT (SELECT relrowsecurity FROM pg_class WHERE oid = '${t}'::regclass) THEN
+    ALTER TABLE ${t} ENABLE ROW LEVEL SECURITY;
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN REVOKE ALL ON ${t} FROM anon; END IF;
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN REVOKE ALL ON ${t} FROM authenticated; END IF;
+  END IF;
 END $$;`;
 
 const SCHEMA = [
@@ -79,9 +84,17 @@ function pool() {
     connectionString: process.env.DATABASE_URL,
     max: Number(process.env.DATABASE_POOL_MAX || 5),
     ssl: process.env.DATABASE_SSL === "true" ? { rejectUnauthorized: false } : undefined,
+    // Give up on a database that doesn't answer, so the app can go offline instead of waiting forever.
+    connectionTimeoutMillis: 5_000,
+    query_timeout: 10_000,
   });
+  // An idle connection was lost (say, the database restarted). The pool replaces it.
+  if (!g.__plannerPool.listenerCount("error")) g.__plannerPool.on("error", (e) => console.error("[db]", e.message));
   return g.__plannerPool;
 }
+
+/** For reads: one snapshot, so a save running at the same time is seen whole or not at all. */
+const SNAPSHOT = "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY";
 
 /** Run `fn` in a transaction, after making sure the tables exist (once per process). */
 async function transaction<T>(fn: (c: PoolClient) => Promise<T>, begin = "BEGIN"): Promise<T> {
@@ -92,16 +105,19 @@ async function transaction<T>(fn: (c: PoolClient) => Promise<T>, begin = "BEGIN"
   });
   await g.__plannerSchema;
   const c = await p.connect();
+  let broken = false;
   try {
     await c.query(begin);
     const result = await fn(c);
     await c.query("COMMIT");
     return result;
   } catch (e) {
-    await c.query("ROLLBACK").catch(() => undefined);
+    // After a timeout the connection is still busy with the old query: close it, which also rolls back.
+    broken = e instanceof Error && e.message === "Query read timeout";
+    if (!broken) await c.query("ROLLBACK").catch(() => { broken = true; });
     throw e;
   } finally {
-    c.release();
+    c.release(broken);
   }
 }
 
@@ -122,8 +138,7 @@ async function read(c: PoolClient, id: string): Promise<StoredPlanner | null> {
 }
 
 export function loadPlanner(id = PLANNER_ID): Promise<StoredPlanner | null> {
-  // One snapshot, so a save running at the same time is seen whole or not at all.
-  return transaction((c) => read(c, id), "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+  return transaction((c) => read(c, id), SNAPSHOT);
 }
 
 /**
@@ -165,4 +180,88 @@ export async function savePlanner(
   });
 
   return saved ?? { conflict: await loadPlanner(id) };
+}
+
+/* ---------- One section or item at a time ---------- */
+
+/** Runs `fn` and moves the planner to its next version, one change at a time. Null when there is no planner, or when `fn` returns null. */
+function change<T extends object>(fn: (c: PoolClient, id: string) => Promise<T | null>): Promise<(T & { version: number }) | null> {
+  return transaction(async (c) => {
+    const locked = await c.query("SELECT 1 FROM planners WHERE id = $1 FOR UPDATE", [PLANNER_ID]);
+    const result = locked.rows[0] ? await fn(c, PLANNER_ID) : null;
+    if (!result) return null;
+    const { rows } = await c.query("UPDATE planners SET version = version + 1, updated_at = now() WHERE id = $1 RETURNING version", [PLANNER_ID]);
+    return { ...result, version: rows[0].version as number };
+  });
+}
+
+export function listItems(key: ListKey): Promise<{ items: Json[]; version: number } | null> {
+  return transaction(async (c) => {
+    const head = await c.query("SELECT version FROM planners WHERE id = $1", [PLANNER_ID]);
+    if (!head.rows[0]) return null;
+    const { rows } = await c.query(`SELECT data FROM ${SECTIONS[key]} WHERE planner_id = $1 ORDER BY position`, [PLANNER_ID]);
+    return { items: rows.map((r) => r.data as Json), version: head.rows[0].version as number };
+  }, SNAPSHOT);
+}
+
+export function getItem(key: ListKey, itemId: string): Promise<{ item: Json; version: number } | null> {
+  return transaction(async (c) => {
+    const { rows } = await c.query(
+      `SELECT x.data, p.version FROM ${SECTIONS[key]} x JOIN planners p ON p.id = x.planner_id WHERE p.id = $1 AND x.id = $2 ORDER BY x.position LIMIT 1`,
+      [PLANNER_ID, itemId]
+    );
+    return rows[0] ? { item: rows[0].data as Json, version: rows[0].version as number } : null;
+  }, SNAPSHOT);
+}
+
+/** Adds `item` (with its id) to the end of the list. */
+export async function addItem(key: ListKey, item: Json): Promise<{ version: number } | { exists: true } | null> {
+  const t = SECTIONS[key];
+  let exists = false;
+  const res = await change(async (c, id) => {
+    const { rowCount } = await c.query(
+      `INSERT INTO ${t} (planner_id, position, id, data)
+       SELECT $1, (SELECT coalesce(max(position), -1) + 1 FROM ${t} WHERE planner_id = $1), $2, $3::jsonb
+       WHERE NOT EXISTS (SELECT 1 FROM ${t} WHERE planner_id = $1 AND id = $2)`,
+      [id, item.id, JSON.stringify(item)]
+    );
+    exists = !rowCount;
+    return exists ? null : {};
+  });
+  return exists ? { exists: true } : res;
+}
+
+/** Replaces an item with what `edit` makes of it. `edit` may throw to change nothing. */
+export function changeItem(key: ListKey, itemId: string, edit: (item: Json) => Json) {
+  const t = SECTIONS[key];
+  return change(async (c, id) => {
+    const { rows } = await c.query(`SELECT position, data FROM ${t} WHERE planner_id = $1 AND id = $2 ORDER BY position LIMIT 1`, [id, itemId]);
+    if (!rows[0]) return null;
+    const item = edit(rows[0].data as Json);
+    await c.query(`UPDATE ${t} SET data = $3::jsonb WHERE planner_id = $1 AND position = $2`, [id, rows[0].position, JSON.stringify(item)]);
+    return { item };
+  });
+}
+
+export function deleteItem(key: ListKey, itemId: string) {
+  return change(async (c, id) => {
+    const { rowCount } = await c.query(`DELETE FROM ${SECTIONS[key]} WHERE planner_id = $1 AND id = $2`, [id, itemId]);
+    return rowCount ? {} : null;
+  });
+}
+
+export function getSettings(): Promise<{ settings: Json; version: number } | null> {
+  return transaction(async (c) => {
+    const { rows } = await c.query("SELECT settings, version FROM planners WHERE id = $1", [PLANNER_ID]);
+    return rows[0] ? { settings: rows[0].settings as Json, version: rows[0].version as number } : null;
+  }, SNAPSHOT);
+}
+
+export function changeSettings(edit: (settings: Json) => Json) {
+  return change(async (c, id) => {
+    const { rows } = await c.query("SELECT settings FROM planners WHERE id = $1", [id]);
+    const settings = edit(rows[0].settings as Json);
+    await c.query("UPDATE planners SET settings = $2::jsonb WHERE id = $1", [id, JSON.stringify(settings)]);
+    return { settings };
+  });
 }
