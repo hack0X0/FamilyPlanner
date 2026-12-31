@@ -97,6 +97,16 @@ export const isDriver = (m: FamilyMember) => m.isDriver ?? m.relationship !== "C
 /** A vehicle's display name: "2019 Example Crossover". */
 export const vehicleTitle = (v: Vehicle) => [v.year, v.make, v.model].filter(Boolean).join(" ") || v.name || "Vehicle";
 
+/** Record a weigh-in (rounded to 0.1). A second entry for the same person and day replaces the first. */
+export function logWeight(p: PlannerState, memberId: string, date: string, weight: number): PlannerState {
+  const list = (p.weights ??= []);
+  const w = Math.round(weight * 10) / 10;
+  const same = list.find((x) => x.memberId === memberId && x.date === date);
+  if (same) same.weight = w;
+  else list.push({ id: uid(), memberId, date, weight: w });
+  return p;
+}
+
 const KEY = "family-planner-v1";
 
 export function seedState(): PlannerState {
@@ -171,6 +181,8 @@ export function seedState(): PlannerState {
       { id: uid(), label: "Story time", period: "night", log: {} },
     ],
     workouts: [],
+    weights: [42, 35, 28, 21, 14, 7, 0].map((d, i) => ({ id: uid(), memberId: m1, date: addDays(t, -d), weight: [182.4, 181.6, 181.9, 180.8, 180.2, 179.6, 179.1][i] })),
+    weightUnit: "lb",
     notes: [{ id: uid(), title: "Welcome", body: "Your family planner. Everything saves automatically on this device.", updatedAt: t }],
     income: 0,
     bills: [{ id: uid(), name: "Rent / Mortgage", amount: 0, dueDay: 1, paidMonths: [] }],
@@ -211,6 +223,9 @@ const SAVE_DELAY_MS = 700;
  * - `error`: the server refused the save.
  */
 export type SyncStatus = "loading" | "local" | "saving" | "saved" | "offline" | "conflict" | "error";
+
+/** The session ended: sign in again, then come back here. Unsaved edits wait in localStorage and are sent after that. */
+const toLogin = () => window.location.assign(`/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`);
 
 type SyncMeta = { version: number; dirty: boolean };
 
@@ -280,6 +295,9 @@ export function usePlanner() {
       } else if (res.status === 503) {
         remote.current = false;
         setSync("local");
+      } else if (res.status === 401) {
+        setSync("offline");
+        toLogin();
       } else setSync("error");
     } catch {
       setSync("offline");
@@ -317,6 +335,7 @@ export function usePlanner() {
         const res = await fetch(API, { cache: "no-store" });
         if (cancelled) return;
         if (res.status === 503) return useLocal("local");
+        if (res.status === 401) return toLogin();
         remote.current = true;
         if (res.status === 404) {
           // Empty database: upload what this browser has (or the sample) as the first version.
@@ -372,6 +391,7 @@ export function usePlanner() {
       if (inFlight.current) return;
       try {
         const res = await fetch(API, { cache: "no-store" });
+        if (res.status === 401) return toLogin();
         if (!res.ok) return;
         const row = (await res.json()) as { data: PlannerState; version: number };
         if (row.version !== version.current && !dirty.current && !inFlight.current) adopt(row.data, row.version);
@@ -421,7 +441,26 @@ export function usePlanner() {
     setState(seedState());
   };
 
-  return { state, update, exportJson, importJson, resetToSample, sync };
+  const signOut = async () => {
+    await flush();
+    try {
+      const res = await fetch("/api/login", { method: "DELETE" });
+      if (!res.ok) throw new Error(String(res.status));
+    } catch {
+      alert("Couldn't sign out: the server can't be reached. Please try again.");
+      return;
+    }
+    // Don't leave the planner readable in this browser, unless this is the only copy (no database, or unsaved edits).
+    if (remote.current && !dirty.current) {
+      try {
+        localStorage.removeItem(KEY);
+        localStorage.removeItem(SYNC_KEY);
+      } catch { /* storage blocked */ }
+    }
+    window.location.assign("/login");
+  };
+
+  return { state, update, exportJson, importJson, resetToSample, signOut, sync };
 }
 
 /** Is a medication scheduled on a given date (inside its course, on a scheduled weekday)? */

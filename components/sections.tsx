@@ -1,8 +1,8 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { CalEvent, PlannerState } from "@/lib/types";
-import { uid, todayStr, monthStr, buildAlerts, tasksDueOn, daysUntil, fmtDate, parseDate, addDays, eventRange, eventOnDate } from "@/lib/store";
+import { uid, logWeight, todayStr, monthStr, buildAlerts, tasksDueOn, daysUntil, fmtDate, parseDate, addDays, eventRange, eventOnDate } from "@/lib/store";
 import type { SyncStatus } from "@/lib/store";
 import {
   type Up, card, input, select, btn, ghostBtn, linkBtn, eyebrow, fmtTime, findMember,
@@ -497,7 +497,7 @@ export function SelfCare({ s, up }: { s: PlannerState; up: Up }) {
   const add = () => { if (label.trim()) { up((p) => { p.routines.push({ id: uid(), label: label.trim(), period, log: {} }); return p; }); setLabel(""); } };
   return (
     <div>
-      <PageHeader title="Self-Care" subtitle="Morning and night routines for the whole family." />
+      <PageHeader title="Self-Care" subtitle="Routines and weigh-ins for the whole family." />
       <div className="grid md:grid-cols-2 gap-5">
         {(["morning", "night"] as const).map((per) => (
           <section key={per} className={card}>
@@ -519,8 +519,152 @@ export function SelfCare({ s, up }: { s: PlannerState; up: Up }) {
           </select>
           <PlusButton label="Add routine item" onClick={add} />
         </section>
+        <WeightTracker s={s} up={up} />
       </div>
     </div>
+  );
+}
+
+const round1 = (n: number) => Math.round(n * 10) / 10;
+
+/** Gridline values for the y axis: a "nice" step (1, 2, 2.5, 5 × 10ⁿ) giving about five lines around [min, max]. */
+function weightTicks(min: number, max: number) {
+  const raw = Math.max(max - min, 1) / 4;
+  const mag = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 2.5, 5, 10].map((k) => k * mag).find((v) => v >= raw)!;
+  const lo = Math.floor(min / step) * step - step, hi = Math.ceil(max / step) * step + step;
+  const ticks: number[] = [];
+  for (let v = lo; v <= hi + step / 2; v += step) ticks.push(round1(v));
+  return ticks;
+}
+
+/** A member's last weigh-ins as a line: evenly spaced points, each labelled with its value, dates underneath. */
+function WeightChart({ points, max = 10 }: { points: { date: string; weight: number }[]; max?: number }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [W, setW] = useState(600);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([e]) => setW(Math.max(240, Math.round(e.contentRect.width))));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  if (points.length < 2) return <div ref={ref} />;
+
+  const shown = points.slice(-max);
+  const ticks = weightTicks(Math.min(...shown.map((p) => p.weight)), Math.max(...shown.map((p) => p.weight)));
+  const lo = ticks[0], hi = ticks[ticks.length - 1];
+  const H = 240, left = 40, right = 24, top = 16, bottom = 32;
+  const x = (i: number) => left + 12 + (i / (shown.length - 1)) * (W - left - right - 24);
+  const y = (v: number) => top + (1 - (v - lo) / (hi - lo)) * (H - top - bottom);
+  const line = shown.map((p, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(p.weight).toFixed(1)}`).join(" ");
+  // Skip date labels when they would overlap (about 44px each).
+  const every = Math.ceil(shown.length / Math.max(1, Math.floor((W - left - right) / 44)));
+  const md = (d: string) => `${d.slice(5, 7)}/${d.slice(8, 10)}`;
+
+  return (
+    <div ref={ref} className="mb-3 overflow-hidden">
+      <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} className="block" role="img" aria-label="Weight over time">
+        {ticks.map((t) => (
+          <g key={t}>
+            <line x1={left} x2={W - right + 8} y1={y(t)} y2={y(t)} className="stroke-line" strokeDasharray="3 4" />
+            <text x={left - 8} y={y(t)} dy="0.35em" textAnchor="end" className="fill-dim text-[11px]">{t}</text>
+          </g>
+        ))}
+        <path d={line} fill="none" className="stroke-accent" strokeWidth={3} strokeLinejoin="round" strokeLinecap="round" />
+        {shown.map((p, i) => (
+          <g key={p.date}>
+            <circle cx={x(i)} cy={y(p.weight)} r={5} className="fill-white stroke-accent" strokeWidth={2.5} />
+            <text x={x(i)} y={y(p.weight) - 12} textAnchor="middle" className="fill-ink text-[11px] font-medium">{p.weight}</text>
+            {(shown.length - 1 - i) % every === 0 && (
+              <text x={x(i)} y={H - 8} textAnchor="middle" className="fill-dim text-[11px]">{md(p.date)}</text>
+            )}
+          </g>
+        ))}
+      </svg>
+    </div>
+  );
+}
+
+function WeightTracker({ s, up }: { s: PlannerState; up: Up }) {
+  const weights = s.weights ?? [];
+  const unit = s.weightUnit ?? "lb";
+  const [memberId, setMemberId] = useState(() => weights[0]?.memberId ?? s.members[0]?.id ?? "");
+  const [date, setDate] = useState(todayStr());
+  const [value, setValue] = useState("");
+  const [showAll, setShowAll] = useState(false);
+  const m = findMember(s, memberId);
+  const mine = weights.filter((w) => w.memberId === memberId).sort((a, b) => a.date.localeCompare(b.date));
+  const latest = mine[mine.length - 1], prev = mine[mine.length - 2];
+  const monthAgo = [...mine].reverse().find((w) => w.date <= addDays(todayStr(), -30)) ?? mine[0];
+  const delta = (a?: { weight: number }, b?: { weight: number }) => {
+    if (!a || !b || a === b) return "—";
+    const d = round1(a.weight - b.weight);
+    return `${d > 0 ? "+" : ""}${d} ${unit}`;
+  };
+
+  const add = () => {
+    const n = parseFloat(value);
+    if (!memberId || !(n > 0)) return;
+    up((p) => logWeight(p, memberId, date || todayStr(), n));
+    setValue("");
+  };
+  const setUnit = (u: "lb" | "kg") => {
+    if (u === unit) return;
+    const f = u === "kg" ? 0.45359237 : 1 / 0.45359237;
+    up((p) => { p.weightUnit = u; (p.weights ?? []).forEach((w) => { w.weight = round1(w.weight * f); }); return p; });
+  };
+
+  const unitToggle = (
+    <div className="flex rounded-full border border-line overflow-hidden text-xs">
+      {(["lb", "kg"] as const).map((u) => (
+        <button key={u} onClick={() => setUnit(u)} className={`px-2.5 py-1 ${u === unit ? "bg-accent-soft text-accent-dark" : "text-dim hover:text-ink"}`}>{u}</button>
+      ))}
+    </div>
+  );
+  const history = [...mine].reverse();
+
+  return (
+    <section className={`${card} md:col-span-2`}>
+      <CardHeader icon="gauge" title="Weight" right={unitToggle} />
+      <p className="text-xs text-dim -mt-2 mb-3">
+        Quick entry: <a href="/weigh" className="text-accent-dark underline">/weigh</a> opens just the weigh-in form. Bookmark it or add it to your phone&apos;s home screen.
+      </p>
+      {s.members.length === 0 ? (
+        <p className="text-sm text-dim">Add family members on the Family page to track weight.</p>
+      ) : (
+        <>
+          <div className="flex flex-wrap gap-2 mb-4">
+            {s.members.map((mm) => <MemberChip key={mm.id} m={mm} active={mm.id === memberId} onClick={() => setMemberId(mm.id)} />)}
+          </div>
+          <div className="flex flex-wrap gap-2 mb-4">
+            <input type="date" className={`${input} basis-[150px] grow-0`} value={date} onChange={(e) => setDate(e.target.value)} />
+            <input type="number" inputMode="decimal" step="0.1" min="0" className={`${input} basis-[120px] grow`} placeholder={`Weight (${unit})`} value={value} onChange={(e) => setValue(e.target.value)} onKeyDown={(e) => e.key === "Enter" && add()} />
+            <PlusButton label="Log weight" onClick={add} />
+          </div>
+          {mine.length === 0 ? (
+            <p className="text-sm text-dim">No weigh-ins for {m?.name.split(" ")[0] ?? "this person"} yet.</p>
+          ) : (
+            <>
+              <div className="grid grid-cols-3 gap-3 mb-4">
+                <div><p className={eyebrow}>Latest</p><p className="text-lg text-ink">{latest.weight} <span className="text-sm text-dim">{unit}</span></p></div>
+                <div><p className={eyebrow}>Since last</p><p className="text-lg text-ink">{delta(latest, prev)}</p></div>
+                <div><p className={eyebrow}>30 days</p><p className="text-lg text-ink">{delta(latest, monthAgo)}</p></div>
+              </div>
+              <WeightChart points={mine} />
+              {(showAll ? history : history.slice(0, 5)).map((w) => (
+                <div key={w.id} className="flex items-center gap-3 py-1.5 border-b border-line last:border-0">
+                  <span className="w-28 shrink-0 text-sm text-accent-dark">{parseDate(w.date).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })}</span>
+                  <span className="flex-1 text-sm text-ink">{w.weight} {unit}</span>
+                  <IconButton icon="trash" label="Delete" onClick={() => up((p) => { p.weights = (p.weights ?? []).filter((x) => x.id !== w.id); return p; })} />
+                </div>
+              ))}
+              {history.length > 5 && <button className={`${linkBtn} mt-2`} onClick={() => setShowAll(!showAll)}>{showAll ? "Show less" : `Show all ${history.length}`}</button>}
+            </>
+          )}
+        </>
+      )}
+    </section>
   );
 }
 
@@ -668,8 +812,12 @@ const SYNC_TEXT: Record<SyncStatus, string> = {
   error: "The server couldn't save your last change. It's kept on this device; try again later or export a backup.",
 };
 
-export function Settings({ onExport, onImport, onReset, sync = "local" }: { onExport: () => void; onImport: (f: File) => void; onReset: () => void; sync?: SyncStatus }) {
+export function Settings({ onExport, onImport, onReset, onSignOut, sync = "local" }: { onExport: () => void; onImport: (f: File) => void; onReset: () => void; onSignOut: () => void; sync?: SyncStatus }) {
   const fileRef = useRef<HTMLInputElement>(null);
+  const [hasLogin, setHasLogin] = useState(false);
+  useEffect(() => {
+    fetch("/api/login", { cache: "no-store" }).then((r) => r.json()).then((d) => setHasLogin(!!d.enabled)).catch(() => { /* offline */ });
+  }, []);
   const item = "flex items-center gap-3 w-full text-left text-sm px-3 py-3 rounded-xl hover:bg-sand transition-colors";
   return (
     <div className="max-w-xl">
@@ -684,6 +832,12 @@ export function Settings({ onExport, onImport, onReset, sync = "local" }: { onEx
           <Icon name="refresh" className="w-4 h-4" />Reset to sample data
         </button>
       </section>
+      {hasLogin && (
+        <section className={`${card} mt-4`}>
+          <CardHeader icon="shield" title="Account" />
+          <button className={item} onClick={onSignOut}><Icon name="logout" className="w-4 h-4 text-accent" />Sign out</button>
+        </section>
+      )}
     </div>
   );
 }

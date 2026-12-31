@@ -53,7 +53,12 @@ A single-page family planner built with Next.js 14 (App Router), React 18, TypeS
   - Every table has row-level security on and no policies, so only its owner (this app) can reach it; on Supabase that keeps it out of the public REST API. Access from Supabase's `anon` and `authenticated` roles is revoked when they exist.
   - There are no migration files: change `SCHEMA` in `lib/db.ts` (keep it idempotent). The planner id is `PLANNER_ID` (default `default`): one household per deployment until there are accounts.
 - [app/api/planner/route.ts](app/api/planner/route.ts): `GET` → `{ data, version, updatedAt }`, 404 when empty, 503 without a database. `PUT { data, version }` saves only if `version` is still current (0 creates the row), otherwise 409 with the stored copy.
-- [middleware.ts](middleware.ts) adds HTTP Basic Auth to every page and the API when `BASIC_AUTH_USER` and `BASIC_AUTH_PASSWORD` are set. Without them the API is open to anyone who can reach the server.
+- **Login:** Supabase Auth (email and password), on when `SUPABASE_URL` and `SUPABASE_ANON_KEY` are set. Without them the app and API are open to anyone who can reach the server. Everyone allowed in shares the one planner.
+  - The Supabase is shared with coincollet and allows public sign-ups, so an account alone is not enough: `ALLOWED_EMAILS` lists who gets in (empty = nobody).
+  - [lib/auth.ts](lib/auth.ts) talks to Supabase from the server only; the browser gets httpOnly session cookies and no Supabase client or key. `checkSession()` returns `in`, `out` or `down` (Supabase unreachable: pages still load, so the app works offline).
+  - [middleware.ts](middleware.ts) redirects pages to [/login](app/login/page.tsx) and renews sessions. It skips the API: **every API route that touches data must call `checkSession()` itself**, as `api/planner` does.
+  - [app/api/login/route.ts](app/api/login/route.ts): `POST` signs in, `DELETE` signs out, `GET` → `{ enabled }`. Sign out is on the Settings page and clears the browser's cached planner once it's saved to the server.
+  - There is no sign-up or password reset here: accounts are managed in Supabase.
 
 ### The app shell
 
@@ -104,7 +109,7 @@ Every section component takes `{ s, up }`.
 - [components/doses.tsx](components/doses.tsx) has `dosesOn()` and `DoseList`. These are shared by Today, Medications and Calendar, and include the taken/skip toggles that adjust `quantityLeft`.
 - [components/sections.tsx](components/sections.tsx):
   - Today (`Dashboard`), plus `EventList` and `TaskList`, which Today and the calendar share;
-  - Groceries, SelfCare, Workouts, Notes, Money and Settings.
+  - Groceries, SelfCare (routines plus `WeightTracker`: per-member weigh-ins in `s.weights`, unit in `s.weightUnit`, switching lb/kg converts stored values), Workouts, Notes, Money and Settings.
 - [components/calendar.tsx](components/calendar.tsx) is the calendar:
   - Day, Week and Month views (`?view=day|week|month`). Day and week are an hourly grid; overlapping events sit side by side.
   - Events are coloured by the assigned member's `color`; the person chips show or hide each person's events.
@@ -144,4 +149,4 @@ The look is copied from a demo on Muse.
   - Make the field optional and read it with `?? default`, or bump the storage key and add a migration in `usePlanner()`.
   - Add sample values for it to `seedState()` too.
   - Sample dates in `seedState()` are relative to today, so badges like "Refill in 5d" always look right.
-- **Planned next steps** (from the [README](README.md)): NextAuth accounts (Postgres sync is done), Vercel Cron reminders, and Capacitor/Expo mobile apps. Keep [lib/types.ts](lib/types.ts) and the logic in [lib/store.ts](lib/store.ts) framework-agnostic so they can be reused there.
+- **Planned next steps** (from the [README](README.md)): one planner per household (Postgres sync and sign-in are done), Vercel Cron reminders, and Capacitor/Expo mobile apps. Keep [lib/types.ts](lib/types.ts) and the logic in [lib/store.ts](lib/store.ts) framework-agnostic so they can be reused there.

@@ -53,15 +53,16 @@ npm run dev                    # or: docker compose up -d --build
 ```
 
 The tables are created on first use. On first connection, the browser's existing
-data is uploaded, so nothing is lost when switching over. There are no user
-accounts yet: set `BASIC_AUTH_USER` / `BASIC_AUTH_PASSWORD` to put a password on
-the app and API. Settings in the sidebar still export/import a JSON backup.
+data is uploaded, so nothing is lost when switching over. People sign
+in with Supabase Auth: set `SUPABASE_URL`, `SUPABASE_ANON_KEY` and
+`ALLOWED_EMAILS` (who may open this planner). Without them, the app is open to
+anyone who can reach it. Settings in the sidebar still export/import a JSON backup.
 
 ## Where to take it next
 
-1. **Accounts:** Postgres sync is in place (`lib/db.ts`, `app/api/planner`). Add
-   NextAuth so each family member signs in, and key `planners.id` (and each section's `planner_id`) by household
-   instead of `PLANNER_ID`.
+1. **Households:** Postgres sync (`lib/db.ts`, `app/api/planner`) and sign-in
+   (`lib/auth.ts`) are in place, but everyone allowed in shares one planner. Key
+   `planners.id` (and each section's `planner_id`) by household instead of `PLANNER_ID`.
 2. **Reminders:** a cron job (Vercel Cron) hitting an API route to send dose /
    refill / renewal notifications by email or push.
 3. **Mobile:** wrap with Capacitor, or rebuild the shell in Expo reusing

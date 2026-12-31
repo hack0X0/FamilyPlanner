@@ -32,6 +32,7 @@ const SECTIONS = {
   expenses: "planner_expenses",
   vehicles: "planner_vehicles",
   serviceRecords: "planner_service_records",
+  weights: "planner_weights",
 } as const;
 
 const SECTION_ENTRIES = Object.entries(SECTIONS) as [keyof typeof SECTIONS, string][];
