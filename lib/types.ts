@@ -122,6 +122,14 @@ export interface WorkoutEntry {
   done: boolean;
 }
 
+export interface WeightEntry {
+  id: ID;
+  memberId: ID;
+  date: string;
+  weight: number; // in the planner's weightUnit
+  note?: string;
+}
+
 export interface Note {
   id: ID;
   title: string;
@@ -204,4 +212,6 @@ export interface PlannerState {
   introDismissed?: boolean; // the "these are starter examples" banner
   vehicles?: Vehicle[];
   serviceRecords?: ServiceRecord[];
+  weights?: WeightEntry[];
+  weightUnit?: "lb" | "kg"; // default "lb"
 }

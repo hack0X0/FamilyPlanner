@@ -97,6 +97,16 @@ export const isDriver = (m: FamilyMember) => m.isDriver ?? m.relationship !== "C
 /** A vehicle's display name: "2019 Example Crossover". */
 export const vehicleTitle = (v: Vehicle) => [v.year, v.make, v.model].filter(Boolean).join(" ") || v.name || "Vehicle";
 
+/** Record a weigh-in (rounded to 0.1). A second entry for the same person and day replaces the first. */
+export function logWeight(p: PlannerState, memberId: string, date: string, weight: number): PlannerState {
+  const list = (p.weights ??= []);
+  const w = Math.round(weight * 10) / 10;
+  const same = list.find((x) => x.memberId === memberId && x.date === date);
+  if (same) same.weight = w;
+  else list.push({ id: uid(), memberId, date, weight: w });
+  return p;
+}
+
 const KEY = "family-planner-v1";
 
 export function seedState(): PlannerState {
@@ -171,6 +181,8 @@ export function seedState(): PlannerState {
       { id: uid(), label: "Story time", period: "night", log: {} },
     ],
     workouts: [],
+    weights: [42, 35, 28, 21, 14, 7, 0].map((d, i) => ({ id: uid(), memberId: m1, date: addDays(t, -d), weight: [182.4, 181.6, 181.9, 180.8, 180.2, 179.6, 179.1][i] })),
+    weightUnit: "lb",
     notes: [{ id: uid(), title: "Welcome", body: "Your family planner. Everything saves automatically on this device.", updatedAt: t }],
     income: 0,
     bills: [{ id: uid(), name: "Rent / Mortgage", amount: 0, dueDay: 1, paidMonths: [] }],
