@@ -7,7 +7,7 @@ import {
   COMMON, LEVELS, METHODS, SOURCES, TEMP_F, WARNING_SIGNS, feverLabel, fmtTemp, guidanceFor, isFever, isTooCold, isWarning, recentSymptoms, symptomsOf, timelineDays, toF,
   type Guidance, type TempUnit,
 } from "@/lib/symptoms";
-import { type Up, card, input, select, btn, linkBtn, eyebrow, lbl, fmtTime, findMember, firstName, Icon, PageHeader, CardHeader, Field, MemberChip, MemberPill, IconButton, Badge } from "@/components/ui";
+import { type Up, card, input, select, btn, pillBtn, ghostBtn, linkBtn, eyebrow, lbl, fmtTime, findMember, firstName, Icon, PageHeader, CardHeader, Field, MemberChip, MemberPill, IconButton, Badge } from "@/components/ui";
 
 const nowTime = () => new Date().toTimeString().slice(0, 5);
 const chip = (on: boolean, warn = false) =>
@@ -104,7 +104,7 @@ function GuidanceCard({ g, s, memberId }: { g: Guidance; s: PlannerState; member
 type Kind = SymptomEntry["kind"];
 const KINDS: { id: Kind; label: string }[] = [{ id: "symptom", label: "Symptoms" }, { id: "temperature", label: "Temperature" }, { id: "medicine", label: "Medicine" }, { id: "clear", label: "No symptoms" }];
 
-function LogForm({ s, up, memberId }: { s: PlannerState; up: Up; memberId: string }) {
+function LogForm({ s, up, memberId, onClose }: { s: PlannerState; up: Up; memberId: string; onClose: () => void }) {
   const unit = s.tempUnit ?? "F";
   const [kind, setKind] = useState<Kind>("symptom");
   const [when, setWhen] = useState<{ date: string; time: string } | null>(null); // null = now
@@ -140,7 +140,7 @@ function LogForm({ s, up, memberId }: { s: PlannerState; up: Up; memberId: strin
       (p.symptoms ??= []).push(...items.map((x) => ({ id: uid(), memberId, ...at, kind, ...x, note: note.trim() || undefined })));
       return p;
     });
-    setPicked([]); setOther(""); setSeverity(""); setTemp(""); setMedicine(""); setNote(""); setWhen(null); setError("");
+    onClose();
   };
 
   return (
@@ -196,7 +196,8 @@ function LogForm({ s, up, memberId }: { s: PlannerState; up: Up; memberId: strin
         ) : (
           <button className={linkBtn} onClick={() => setWhen({ date: todayStr(), time: nowTime() })}>Now · change time</button>
         )}
-        <button className={`${btn} ml-auto`} onClick={save}>Log</button>
+        <button className={`${ghostBtn} ml-auto`} onClick={onClose}>Cancel</button>
+        <button className={btn} onClick={save}>Log</button>
       </div>
       {error && <p role="alert" className="text-sm text-danger mt-3">{error}</p>}
     </section>
@@ -207,37 +208,41 @@ function LogForm({ s, up, memberId }: { s: PlannerState; up: Up; memberId: strin
 
 const FIRST = 20;
 
+/** Opens on everyone's timeline. Choosing a person shows theirs with the guidance, and "Log symptom" opens the form. */
 export function Symptoms({ s, up }: { s: PlannerState; up: Up }) {
-  const [chosen, setChosen] = useState(() => symptomsOf(s)[0]?.memberId ?? "");
+  const [who, setWho] = useState("");
+  const [logging, setLogging] = useState(false);
   const [showAll, setShowAll] = useState(false);
-  const member = findMember(s, chosen) ?? s.members[0];
-  const entries = member ? symptomsOf(s, member.id) : [];
+  const member = findMember(s, who);
+  const entries = symptomsOf(s, member?.id).filter((e) => findMember(s, e.memberId));
   const g = member && guidanceFor(s, member.id);
+  const choose = (id: string) => { setWho(id); setLogging(false); setShowAll(false); };
 
+  if (!s.members.length)
+    return (
+      <div>
+        <PageHeader title="Symptoms" />
+        <p className="text-sm text-dim">Add family members on the Family page to track symptoms.</p>
+      </div>
+    );
   return (
     <div>
-      <PageHeader title="Symptoms" subtitle="Temperatures, symptoms and medicines given, on one timeline." />
-      {!member ? (
-        <p className="text-sm text-dim">Add family members on the Family page to track symptoms.</p>
-      ) : (
-        <>
-          <div className="flex flex-wrap gap-2 mb-5">
-            {s.members.map((m) => <MemberChip key={m.id} m={m} active={m.id === member.id} onClick={() => { setChosen(m.id); setShowAll(false); }} />)}
-          </div>
-          <div className="grid lg:grid-cols-2 gap-5 items-start">
-            <div className="space-y-5 min-w-0">
-              {g && <GuidanceCard g={g} s={s} memberId={member.id} />}
-              <LogForm key={member.id} s={s} up={up} memberId={member.id} />
-            </div>
-            <section className={`${card} min-w-0`}>
-              <CardHeader icon="clock" title="Timeline" right={entries.length > 0 ? `${entries.length} logged` : undefined} />
-              {entries.length === 0 && <p className="text-sm text-dim">Nothing logged for {firstName(member)} yet.</p>}
-              <Timeline s={s} entries={showAll ? entries : entries.slice(0, FIRST)} onDelete={(e) => { if (confirm("Delete this entry?")) up((p) => { p.symptoms = (p.symptoms ?? []).filter((x) => x.id !== e.id); return p; }); }} />
-              {entries.length > FIRST && <button className={`${linkBtn} mt-4`} onClick={() => setShowAll(!showAll)}>{showAll ? "Show less" : `Show all ${entries.length}`}</button>}
-            </section>
-          </div>
-        </>
-      )}
+      <PageHeader title="Symptoms" subtitle={member ? `${firstName(member)}'s temperatures, symptoms and medicines.` : "Everyone's timeline. Choose a person to log a symptom."}
+        right={member && !logging && <button className={pillBtn} onClick={() => setLogging(true)}><Icon name="plus" className="w-4 h-4" strokeWidth={2} />Log symptom</button>} />
+      <div className="flex flex-wrap gap-2 mb-5">
+        <button aria-pressed={!member} onClick={() => choose("")} className={chip(!member)}>Everyone</button>
+        {s.members.map((m) => <MemberChip key={m.id} m={m} active={m.id === member?.id} onClick={() => choose(m.id === member?.id ? "" : m.id)} />)}
+      </div>
+      <div className="space-y-5">
+        {member && logging && <LogForm key={member.id} s={s} up={up} memberId={member.id} onClose={() => setLogging(false)} />}
+        {member && g && <GuidanceCard g={g} s={s} memberId={member.id} />}
+        <section className={card}>
+          <CardHeader icon="clock" title="Timeline" right={entries.length > 0 ? `${entries.length} logged` : undefined} />
+          {entries.length === 0 && <p className="text-sm text-dim">Nothing logged{member ? ` for ${firstName(member)}` : ""} yet.</p>}
+          <Timeline s={s} showMember={!member} entries={showAll ? entries : entries.slice(0, FIRST)} onDelete={(e) => { if (confirm("Delete this entry?")) up((p) => { p.symptoms = (p.symptoms ?? []).filter((x) => x.id !== e.id); return p; }); }} />
+          {entries.length > FIRST && <button className={`${linkBtn} mt-4`} onClick={() => setShowAll(!showAll)}>{showAll ? "Show less" : `Show all ${entries.length}`}</button>}
+        </section>
+      </div>
     </div>
   );
 }
