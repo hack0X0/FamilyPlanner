@@ -130,6 +130,20 @@ export interface WeightEntry {
   note?: string;
 }
 
+/** Something on a person's symptom timeline. */
+export interface SymptomEntry {
+  id: ID;
+  memberId: ID;
+  date: string;
+  time: string; // HH:MM
+  kind: "symptom" | "temperature" | "medicine" | "clear"; // clear = "no symptoms" at that moment
+  name?: string; // the symptom or the medicine
+  severity?: "mild" | "moderate" | "severe"; // of a symptom
+  tempF?: number; // of a temperature; always °F, shown in the planner's tempUnit
+  method?: "Ear" | "Forehead" | "Oral" | "Armpit" | "Rectal"; // how the temperature was taken
+  note?: string;
+}
+
 export interface Note {
   id: ID;
   title: string;
@@ -214,4 +228,6 @@ export interface PlannerState {
   serviceRecords?: ServiceRecord[];
   weights?: WeightEntry[];
   weightUnit?: "lb" | "kg"; // default "lb"
+  symptoms?: SymptomEntry[];
+  tempUnit?: "F" | "C"; // for showing temperatures; default "F"
 }

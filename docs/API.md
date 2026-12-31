@@ -258,6 +258,7 @@ The exact fields and types are in [`lib/types.ts`](../lib/types.ts) (`PlannerSta
 | `routines` | Morning and night routine steps, with a `log` of date → done |
 | `workouts` | Workout entries |
 | `weights` | Weigh-ins, in the unit given by `weightUnit` |
+| `symptoms` | Symptom timeline: symptoms, temperatures and medicines given. See [Symptoms](#symptoms) |
 | `notes` | Notes |
 | `bills` | Monthly bills, with the months paid |
 | `expenses` | Expenses |
@@ -282,6 +283,7 @@ What `POST` accepts for each list, besides `id`. Allowed values are in [`lib/sch
 | `routines` | `label`, `period` | `log` (`{}`) | – |
 | `workouts` | `date`, `exercise` | `type`, `sets`, `reps`, `done` (`false`) | – |
 | `weights` | `memberId`, `date`, `weight` | – | `note` |
+| `symptoms` | `memberId`, `date`, `time`, `kind` | – | `name`, `severity`, `tempF`, `method`, `note` |
 | `notes` | `updatedAt` | `title`, `body` | – |
 | `bills` | `name`, `amount`, `dueDay` | `paidMonths` (`[]`) | – |
 | `expenses` | `label`, `amount`, `date` | `category` (`Other`) | – |
@@ -289,6 +291,29 @@ What `POST` accepts for each list, besides `id`. Allowed values are in [`lib/sch
 | `serviceRecords` | `vehicleId`, `date`, `kind` | `shop`, `notes` | `mileage`, `cost` |
 
 All-day events need `allDay: true`, `time: "00:00"`, `endTime: "00:00"` and an `endDate` that is the day *after* the last one.
+
+### Symptoms
+
+One entry per symptom, reading or medicine. Entries with the same person, date and time are shown together.
+
+| `kind` | Also needs | Can have |
+|---|---|---|
+| `symptom` | `name`, such as `"Cough"` | `severity`: `mild`, `moderate` or `severe` |
+| `temperature` | `tempF`, always in **°F**, from 85 to 115 | `method`: `Ear`, `Forehead`, `Oral`, `Armpit` or `Rectal` |
+| `medicine` | `name` | |
+| `clear` ("no symptoms") | | |
+
+All of them can have a `note`. For example, `POST /api/symptoms`:
+
+```json
+{ "memberId": "k3x9…", "date": "2027-01-02", "time": "08:15", "kind": "temperature", "tempF": 101.3, "method": "Ear" }
+```
+
+- `GET /api/symptoms` returns entries in the order they were added. Sort by `date` and `time` for a timeline.
+- To convert from Celsius: `tempF = C × 1.8 + 32`.
+- Logging a medicine here doesn't change `medications` or `doseLogs`.
+- The app's guidance ("Call the doctor") is worked out in the browser and isn't part of the API.
+- For the app to treat a symptom as a warning sign, use its exact name from `WARNING_SIGNS` in [`lib/symptoms.ts`](../lib/symptoms.ts) (upper or lower case).
 
 ### Settings
 
@@ -300,6 +325,7 @@ Returned as they were saved; the optional ones can be missing.
 | `water` | date → number | Glasses of water per day |
 | `waterGoal` | number, optional | Glasses per day; 8 when missing |
 | `weightUnit` | `"lb"` or `"kg"`, optional | `"lb"` when missing. Changing it doesn't convert `weights` |
+| `tempUnit` | `"F"` or `"C"`, optional | How the app shows temperatures; `"F"` when missing. `tempF` stays in °F |
 | `quotes` | date → string, optional | The family's own quote for a day |
 | `introDismissed` | boolean, optional | Whether the "starter examples" banner was closed |
 

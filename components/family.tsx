@@ -170,12 +170,15 @@ export function Family({ s, up }: { s: PlannerState; up: Up }) {
 
   const removeMember = (m: FamilyMember) => {
     const meds = s.medications.filter((x) => x.memberId === m.id).length;
-    if (!confirm(`Remove ${m.name}${meds ? ` and ${plural(meds, "medication", "medications")}` : ""}?`)) return;
+    const logged = (s.symptoms ?? []).filter((x) => x.memberId === m.id).length;
+    const also = [meds && plural(meds, "medication", "medications"), logged && plural(logged, "symptom entry", "symptom entries")].filter(Boolean).join(" and ");
+    if (!confirm(`Remove ${m.name}${also ? ` with ${also}` : ""}?`)) return;
     up((p) => {
       const medIds = new Set(p.medications.filter((x) => x.memberId === m.id).map((x) => x.id));
       p.members = p.members.filter((x) => x.id !== m.id);
       p.medications = p.medications.filter((x) => !medIds.has(x.id));
       p.doseLogs = p.doseLogs.filter((l) => !medIds.has(l.medicationId));
+      p.symptoms = p.symptoms?.filter((x) => x.memberId !== m.id);
       p.policies.forEach((x) => { x.coveredMemberIds = x.coveredMemberIds.filter((id) => id !== m.id); });
       p.vehicles?.forEach((v) => { v.driverIds = v.driverIds.filter((id) => id !== m.id); });
       [...p.tasks, ...p.events, ...p.infos].forEach((x) => { if (x.memberId === m.id) x.memberId = undefined; });

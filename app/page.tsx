@@ -6,12 +6,14 @@ import { Dashboard, Groceries, SelfCare, Workouts, Notes, Money, Settings } from
 import { Family, Medications } from "@/components/family";
 import { Calendar } from "@/components/calendar";
 import { Cars } from "@/components/cars";
+import { Symptoms } from "@/components/symptoms";
 import { Icon, type IconName } from "@/components/ui";
 
 const TABS = [
   { id: "today", label: "Today", short: "Today", icon: "sun" },
   { id: "family", label: "Family", short: "Family", icon: "users" },
   { id: "medications", label: "Medications", short: "Meds", icon: "pill" },
+  { id: "symptoms", label: "Symptoms", short: "Health", icon: "thermometer" },
   { id: "calendar", label: "Calendar", short: "Calendar", icon: "calendar" },
   { id: "cars", label: "Cars", short: "Cars", icon: "car" },
   { id: "groceries", label: "Groceries", short: "Shop", icon: "basket" },
@@ -97,6 +99,7 @@ export default function Home() {
           {tab === "today" && <Dashboard s={state} up={update} go={go} />}
           {tab === "family" && <Family s={state} up={update} />}
           {tab === "medications" && <Medications s={state} up={update} />}
+          {tab === "symptoms" && <Symptoms s={state} up={update} />}
           {tab === "calendar" && <Calendar s={state} up={update} />}
           {tab === "cars" && <Cars s={state} up={update} />}
           {tab === "groceries" && <Groceries s={state} up={update} />}

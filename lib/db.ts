@@ -35,6 +35,7 @@ const SECTIONS = {
   vehicles: "planner_vehicles",
   serviceRecords: "planner_service_records",
   weights: "planner_weights",
+  symptoms: "planner_symptoms",
 } as const satisfies Record<ListKey, string>;
 
 const SECTION_ENTRIES = Object.entries(SECTIONS) as [keyof typeof SECTIONS, string][];
