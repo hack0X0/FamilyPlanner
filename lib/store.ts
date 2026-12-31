@@ -184,6 +184,18 @@ export function seedState(): PlannerState {
     workouts: [],
     weights: [42, 35, 28, 21, 14, 7, 0].map((d, i) => ({ id: uid(), memberId: m1, date: addDays(t, -d), weight: [182.4, 181.6, 181.9, 180.8, 180.2, 179.6, 179.1][i] })),
     weightUnit: "lb",
+    symptoms: ([
+      [1, { kind: "medicine", name: "Children's Tylenol", note: "5 ml" }],
+      [2, { kind: "temperature", tempF: 101.3, method: "Ear" }],
+      [2, { kind: "symptom", name: "Stomach ache", severity: "mild" }],
+      [9, { kind: "symptom", name: "Runny nose" }],
+      [20, { kind: "temperature", tempF: 98.7, method: "Ear" }],
+      [30, { kind: "clear" }],
+    ] as const).map(([hoursAgo, e]) => {
+      const d = new Date(Date.now() - hoursAgo * 3600_000);
+      return { id: uid(), memberId: m3, date: todayStr(d), time: `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`, ...e };
+    }),
+    tempUnit: "F",
     notes: [{ id: uid(), title: "Welcome", body: "Your family planner. Everything saves automatically on this device.", updatedAt: t }],
     income: 0,
     bills: [{ id: uid(), name: "Rent / Mortgage", amount: 0, dueDay: 1, paidMonths: [] }],

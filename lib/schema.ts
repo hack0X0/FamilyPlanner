@@ -68,6 +68,11 @@ const LISTS: { [K in ListKey]: Fields<Lists[K][number]> } = {
   routines: { label: text, period: oneOf("morning", "night"), log: or(byDate(bool), {}) },
   workouts: { date, type: or(str, ""), exercise: text, sets: or(str, ""), reps: or(str, ""), done: or(bool, false) },
   weights: { memberId: text, date, weight: rule("a number above 0", (v) => num.ok(v) && v !== 0), note: opt(str) },
+  symptoms: {
+    memberId: text, date, time, kind: oneOf("symptom", "temperature", "medicine", "clear"), name: opt(text), severity: opt(oneOf("mild", "moderate", "severe")),
+    tempF: opt(rule("a temperature in °F, from 85 to 115", (v) => num.ok(v) && (v as number) >= 85 && (v as number) <= 115)),
+    method: opt(oneOf("Ear", "Forehead", "Oral", "Armpit", "Rectal")), note: opt(str),
+  },
   notes: { title: or(str, ""), body: or(str, ""), updatedAt: date },
   bills: { name: text, amount: num, dueDay: whole(1, 31), paidMonths: or(listOf(month), []) },
   expenses: { label: text, amount: num, category: or(str, "Other"), date },
@@ -84,7 +89,16 @@ const LISTS: { [K in ListKey]: Fields<Lists[K][number]> } = {
 };
 
 const SETTINGS: Fields<Omit<PlannerState, ListKey>> = {
-  income: num, water: byDate(num), waterGoal: opt(num), quotes: opt(byDate(str)), introDismissed: opt(bool), weightUnit: opt(oneOf("lb", "kg")),
+  income: num, water: byDate(num), waterGoal: opt(num), quotes: opt(byDate(str)), introDismissed: opt(bool), weightUnit: opt(oneOf("lb", "kg")), tempUnit: opt(oneOf("F", "C")),
+};
+
+/** Checks that involve more than one field of an item. */
+const WHOLE_ITEM: { [K in ListKey]?: (item: Json) => string | null } = {
+  symptoms: ({ kind, name, tempF }) =>
+    kind === "temperature" ? (tempF === undefined ? 'A temperature needs "tempF"' : null)
+    : tempF !== undefined ? '"tempF" is only for kind "temperature"'
+    : kind !== "clear" && name === undefined ? `A ${kind} needs a "name"`
+    : null,
 };
 
 export const LIST_KEYS = Object.keys(LISTS) as ListKey[];
@@ -112,7 +126,7 @@ export function findProblem(key: ListKey | "settings", value: Json, keys: string
     if (!r) return `Unknown field "${k}"`;
     if (value[k] === undefined ? !r.optional : !r.ok(value[k])) return `"${k}" must be ${r.want}`;
   }
-  return null;
+  return key === "settings" ? null : WHOLE_ITEM[key]?.(value) ?? null;
 }
 
 /** A new item with the defaults filled in (its `id` is left to the caller), or the problem with it. */
@@ -139,6 +153,6 @@ export function plannerProblem(data: unknown): string | null {
 /** A planner from an older version or a backup with the parts added since filled in, or null when it isn't a planner. */
 export function completePlanner(data: unknown): PlannerState | null {
   if (!isObject(data)) return null;
-  const full = { ...data, vehicles: data.vehicles ?? [], serviceRecords: data.serviceRecords ?? [], weights: data.weights ?? [], income: data.income ?? 0, water: data.water ?? {} };
+  const full = { ...data, vehicles: data.vehicles ?? [], serviceRecords: data.serviceRecords ?? [], weights: data.weights ?? [], symptoms: data.symptoms ?? [], income: data.income ?? 0, water: data.water ?? {} };
   return plannerProblem(full) ? null : (full as unknown as PlannerState);
 }

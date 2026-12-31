@@ -9,6 +9,7 @@ import {
   Icon, PageHeader, CardHeader, MemberPill, MemberChip, CheckCircle, IconButton, EditableText, MemberSelect, PlusButton, Badge, DueBadge,
 } from "@/components/ui";
 import { DoseList, dosesOn } from "@/components/doses";
+import { SymptomsToday } from "@/components/symptoms";
 
 const QUOTES = [
   "The secret of getting ahead is getting started.",
@@ -278,7 +279,7 @@ function Ring({ pct }: { pct: number }) {
 
 /* ---------- Today ---------- */
 
-export function Dashboard({ s, up, go }: { s: PlannerState; up: Up; go: (tab: "calendar" | "medications" | "family") => void }) {
+export function Dashboard({ s, up, go }: { s: PlannerState; up: Up; go: (tab: "calendar" | "medications" | "symptoms" | "family") => void }) {
   const t = todayStr();
   const week = weekDates();
   const [habit, setHabit] = useState("");
@@ -358,6 +359,8 @@ export function Dashboard({ s, up, go }: { s: PlannerState; up: Up; go: (tab: "c
           <DoseList s={s} up={up} date={t} empty="No doses due today." />
           <button className={`${linkBtn} mt-4`} onClick={() => go("medications")}>Open medication tracker →</button>
         </section>
+
+        <SymptomsToday s={s} onOpen={() => go("symptoms")} />
 
         <section className={card}>
           <CardHeader icon="flame" title="Habits" />
