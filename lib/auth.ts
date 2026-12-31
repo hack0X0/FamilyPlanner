@@ -30,9 +30,23 @@ function isHttps(req: Request) {
   return proto ? proto === "https" : new URL(req.url).protocol === "https:";
 }
 
+/** Why Supabase gave no usable answer: unreachable, too many requests, or this app's own settings are wrong. */
+type Problem = "down" | "busy" | "misconfigured";
+
+function misconfigured(why: string) {
+  console.error(`[auth] ${why}: check SUPABASE_URL and SUPABASE_ANON_KEY`);
+  return "misconfigured" as const;
+}
+
+/** Null when the settings can't work. */
 function connect(req: Request, cookies: Cookie[]) {
-  const result = { down: false, toSet: [] as CookieToSet[] };
-  const client = createServerClient(process.env.SUPABASE_URL ?? "", process.env.SUPABASE_ANON_KEY ?? "", {
+  const url = process.env.SUPABASE_URL, key = process.env.SUPABASE_ANON_KEY;
+  if (!url || !key || !/^https?:\/\/[^/]/.test(url)) {
+    misconfigured("The Supabase URL or key is missing or invalid");
+    return null;
+  }
+  const result = { problem: null as Problem | null, toSet: [] as CookieToSet[] };
+  const client = createServerClient(url, key, {
     cookieOptions: { name: AUTH_COOKIE, httpOnly: true, sameSite: "lax", secure: isHttps(req), path: "/" },
     cookies: { getAll: () => cookies, setAll: (list) => { result.toSet.push(...(list as CookieToSet[])); } },
     global: {
@@ -40,10 +54,16 @@ function connect(req: Request, cookies: Cookie[]) {
       fetch: async (url, init) => {
         try {
           const res = await fetch(url, { ...init, cache: "no-store", signal: AbortSignal.timeout(5000) });
-          if (res.status < 500) return res;
-        } catch { /* unreachable or too slow */ }
-        result.down = true;
-        // 400, because the client would retry a 5xx. Callers look at `down` first, so this answer is never believed.
+          // Supabase Auth's own errors have a code; a 401 without one is the gateway refusing our key.
+          const refused = res.status === 401 && !("code" in (await res.clone().json().catch(() => ({}))));
+          if (refused) result.problem = misconfigured("Supabase refused the key");
+          else if (res.status === 429) result.problem = "busy";
+          else if (res.status >= 500) result.problem = "down";
+          else return res;
+        } catch {
+          result.problem = "down"; // unreachable or too slow
+        }
+        // 400, because the client would retry a 5xx. Callers look at `problem` first, so this answer is never believed.
         return new Response("{}", { status: 400, headers: { "Content-Type": "application/json" } });
       },
     },
@@ -53,21 +73,26 @@ function connect(req: Request, cookies: Cookie[]) {
 
 /**
  * Checks the session with Supabase, renewing it when needed. The caller must send `toSet` to the browser.
- * `down`: Supabase can't be reached, so we can't tell; the session is left alone.
+ * `down`: Supabase gave no usable answer, so we can't tell; the session is left alone.
  */
 export async function checkSession(req: Request, cookies: Cookie[]): Promise<{ status: "in" | "out" | "down"; toSet: CookieToSet[] }> {
   if (!loginEnabled()) return { status: "in", toSet: [] };
-  const { client, result } = connect(req, cookies);
+  const c = connect(req, cookies);
+  if (!c) return { status: "down", toSet: [] };
+  const { client, result } = c;
   const { data } = await client.auth.getUser();
-  if (result.down) return { status: "down", toSet: [] };
+  if (result.problem) return { status: "down", toSet: [] };
   return { status: isAllowed(data.user) ? "in" : "out", toSet: result.toSet };
 }
 
 export async function signIn(req: Request, email: string, password: string) {
-  const { client, result } = connect(req, []);
+  const c = connect(req, []);
+  if (!c) return { status: "misconfigured" as const };
+  const { client, result } = c;
   const { data, error } = await client.auth.signInWithPassword({ email, password });
-  if (result.down) return { status: "down" as const };
-  if (error) return { status: error.code === "email_not_confirmed" ? ("unconfirmed" as const) : ("wrong" as const) };
+  if (result.problem) return { status: result.problem };
+  // Older Supabase Auth versions send no code for this, only the message.
+  if (error) return { status: error.code === "email_not_confirmed" || /not confirmed/i.test(error.message) ? ("unconfirmed" as const) : ("wrong" as const) };
   if (!isAllowed(data.user)) {
     await client.auth.signOut({ scope: "local" });
     return { status: "denied" as const };
@@ -77,5 +102,5 @@ export async function signIn(req: Request, email: string, password: string) {
 
 /** Ends this browser's session at Supabase. The caller clears the cookies either way. */
 export async function signOut(req: Request, cookies: Cookie[]) {
-  if (loginEnabled()) await connect(req, cookies).client.auth.signOut({ scope: "local" });
+  if (loginEnabled()) await connect(req, cookies)?.client.auth.signOut({ scope: "local" });
 }

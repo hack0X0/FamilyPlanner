@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { CalEvent, DoseLog, FamilyMember, Medication, PlannerState, Task, Vehicle } from "./types";
+import { completePlanner } from "./schema";
 
 export const uid = () =>
   Math.random().toString(36).slice(2, 9) + Date.now().toString(36);
@@ -265,7 +266,8 @@ export function usePlanner() {
     setSync("saving");
     let retry = false;
     try {
-      const body = JSON.stringify({ data: sent, version: version.current });
+      // The server refuses an incomplete planner, and this copy may predate a section.
+      const body = JSON.stringify({ data: completePlanner(sent) ?? sent, version: version.current });
       const res = await fetch(API, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
@@ -427,7 +429,8 @@ export function usePlanner() {
   const importJson = (file: File) => {
     file.text().then((txt) => {
       try {
-        const data = JSON.parse(txt) as PlannerState;
+        const data = completePlanner(JSON.parse(txt));
+        if (!data) throw new Error("Not a complete planner");
         replacing.current = true;
         setState(data);
       } catch {
