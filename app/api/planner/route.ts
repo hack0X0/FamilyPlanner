@@ -1,4 +1,6 @@
+import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
+import { checkSession } from "@/lib/auth";
 import { dbConfigured, loadPlanner, savePlanner } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
@@ -10,13 +12,25 @@ const noStore = { "Cache-Control": "no-store" };
 const unavailable = () =>
   NextResponse.json({ error: "No database configured" }, { status: 503, headers: noStore });
 
+/** The answer to send instead of the data when this request isn't signed in, else null. The middleware doesn't cover the API. */
+async function refuse(req: Request) {
+  const { status, toSet } = await checkSession(req, cookies().getAll());
+  toSet.forEach(({ name, value, options }) => cookies().set(name, value, options));
+  if (status === "in") return null;
+  return status === "out"
+    ? NextResponse.json({ error: "Not signed in" }, { status: 401, headers: noStore })
+    : NextResponse.json({ error: "Sign-in service unreachable" }, { status: 502, headers: noStore });
+}
+
 function failed(e: unknown) {
   console.error("[api/planner]", e);
   return NextResponse.json({ error: "Database error" }, { status: 500, headers: noStore });
 }
 
 /** GET → 200 { data, version, updatedAt } · 404 when nothing is saved yet · 503 without a database. */
-export async function GET() {
+export async function GET(req: Request) {
+  const refused = await refuse(req);
+  if (refused) return refused;
   if (!dbConfigured()) return unavailable();
   try {
     const row = await loadPlanner();
@@ -32,6 +46,8 @@ export async function GET() {
  * 200 { version, updatedAt } · 409 { data, version, updatedAt } when someone else saved first.
  */
 export async function PUT(req: Request) {
+  const refused = await refuse(req);
+  if (refused) return refused;
   if (!dbConfigured()) return unavailable();
   const text = await req.text();
   if (text.length > MAX_BYTES) return NextResponse.json({ error: "Too large" }, { status: 413, headers: noStore });

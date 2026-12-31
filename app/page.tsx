@@ -27,7 +27,7 @@ type TabId = (typeof TABS)[number]["id"] | "settings";
 const NAV_KEY = "family-planner-nav-collapsed";
 
 export default function Home() {
-  const { state, update, exportJson, importJson, resetToSample, sync } = usePlanner();
+  const { state, update, exportJson, importJson, resetToSample, signOut, sync } = usePlanner();
   const [tab, setTab] = useState<TabId>("today");
   const [collapsed, setCollapsed] = useState(false); // desktop sidebar shows icons only
 
@@ -104,7 +104,7 @@ export default function Home() {
           {tab === "workouts" && <Workouts s={state} up={update} />}
           {tab === "notes" && <Notes s={state} up={update} />}
           {tab === "money" && <Money s={state} up={update} />}
-          {tab === "settings" && <Settings onExport={exportJson} onImport={(f) => { importJson(f); go("today"); }} onReset={() => { resetToSample(); go("today"); }} sync={sync} />}
+          {tab === "settings" && <Settings onExport={exportJson} onImport={(f) => { importJson(f); go("today"); }} onReset={() => { resetToSample(); go("today"); }} onSignOut={signOut} sync={sync} />}
         </div>
       </main>
 

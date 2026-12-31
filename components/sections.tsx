@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { CalEvent, PlannerState } from "@/lib/types";
 import { uid, todayStr, monthStr, buildAlerts, tasksDueOn, daysUntil, fmtDate, parseDate, addDays, eventRange, eventOnDate } from "@/lib/store";
 import type { SyncStatus } from "@/lib/store";
@@ -668,8 +668,12 @@ const SYNC_TEXT: Record<SyncStatus, string> = {
   error: "The server couldn't save your last change. It's kept on this device; try again later or export a backup.",
 };
 
-export function Settings({ onExport, onImport, onReset, sync = "local" }: { onExport: () => void; onImport: (f: File) => void; onReset: () => void; sync?: SyncStatus }) {
+export function Settings({ onExport, onImport, onReset, onSignOut, sync = "local" }: { onExport: () => void; onImport: (f: File) => void; onReset: () => void; onSignOut: () => void; sync?: SyncStatus }) {
   const fileRef = useRef<HTMLInputElement>(null);
+  const [hasLogin, setHasLogin] = useState(false);
+  useEffect(() => {
+    fetch("/api/login", { cache: "no-store" }).then((r) => r.json()).then((d) => setHasLogin(!!d.enabled)).catch(() => { /* offline */ });
+  }, []);
   const item = "flex items-center gap-3 w-full text-left text-sm px-3 py-3 rounded-xl hover:bg-sand transition-colors";
   return (
     <div className="max-w-xl">
@@ -684,6 +688,12 @@ export function Settings({ onExport, onImport, onReset, sync = "local" }: { onEx
           <Icon name="refresh" className="w-4 h-4" />Reset to sample data
         </button>
       </section>
+      {hasLogin && (
+        <section className={`${card} mt-4`}>
+          <CardHeader icon="shield" title="Account" />
+          <button className={item} onClick={onSignOut}><Icon name="logout" className="w-4 h-4 text-accent" />Sign out</button>
+        </section>
+      )}
     </div>
   );
 }

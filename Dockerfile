@@ -3,7 +3,7 @@
 #   docker build -t family-planner .
 #   docker run -p 3000:3000 family-planner
 
-ARG NODE_VERSION=20-alpine
+ARG NODE_VERSION=22-alpine
 
 # 1. Install dependencies (cached until package.json / package-lock.json change)
 FROM node:${NODE_VERSION} AS deps
